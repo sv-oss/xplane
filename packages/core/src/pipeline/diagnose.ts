@@ -5,7 +5,7 @@ import {
   getResourceRef,
   isExternal,
 } from '../core/resource.js';
-import { Pending, PendingMerge } from '../tracking/index.js';
+import { Pending, PendingMerge, PendingTemplate } from '../tracking/index.js';
 
 import type { DiagnosticReport, PipelineState } from './types.js';
 
@@ -143,6 +143,14 @@ function findPendingPaths(
       waitingOn: { resource: obj.source.id, path: obj.path },
     });
     results.push(...findPendingPaths(obj.overrides, basePath));
+    return results;
+  }
+  if (PendingTemplate.is(obj)) {
+    // A string interpolating one or more unresolved values; each slot is a
+    // separate thing the resource is waiting for.
+    for (const slot of obj.slots) {
+      results.push({ path: basePath, waitingOn: { resource: slot.source.id, path: slot.path } });
+    }
     return results;
   }
   if (typeof obj !== 'object') return results;

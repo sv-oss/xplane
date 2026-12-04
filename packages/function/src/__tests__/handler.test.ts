@@ -521,6 +521,23 @@ describe('CompositionHandler', () => {
     expect(input.observedRequired['secret-ref']![0]!.data).toEqual({ password: 'abc123' });
   });
 
+  it('keeps a resolved required resource that matched nothing as an empty list', async () => {
+    let capturedInput: unknown;
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: (input) => {
+          capturedInput = input;
+          return emptyResult;
+        },
+      }),
+    );
+    const req = makeRequest();
+    req.requiredResources = { 'label-ref': { items: [] } };
+    await handler.RunFunction(req);
+    const input = capturedInput as { observedRequired: Record<string, unknown[]> };
+    expect(input.observedRequired['label-ref']).toEqual([]);
+  });
+
   it('handles XR with namespace in identity logging', async () => {
     const logger = mockLogger();
     const handler = new CompositionHandler(makeLoader({ run: () => emptyResult }));

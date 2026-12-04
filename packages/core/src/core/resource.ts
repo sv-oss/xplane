@@ -216,6 +216,20 @@ export class Resource extends Construct {
   }
 
   /**
+   * For resources created with `fromExistingByName` / `fromExistingByLabels`:
+   * true once Crossplane has answered the lookup, including when nothing
+   * matched. `getObserved` is `undefined` both before the first answer and
+   * when nothing matched, so use this to tell "not fetched yet" from
+   * "does not exist". Always false for non-external resources, and false when
+   * the lookup key is still unresolved.
+   */
+  isRequirementResolved(): boolean {
+    const ref = getResourceInternals(this).externalRef;
+    if (!ref) return false;
+    return compositionStorage.getStore()?.requiredResources.has(ref.refKey) ?? false;
+  }
+
+  /**
    * Read a value from this resource's DESIRED document by dot-path or path
    * segments. Returns the raw stored value — which may be an unresolved pending
    * reference for a cross-resource assignment — or `defaultValue` when the path

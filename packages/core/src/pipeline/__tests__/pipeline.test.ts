@@ -1443,6 +1443,73 @@ describe('Pipeline: PendingTemplate (template literal support)', () => {
     );
   });
 
+  it('reports each PendingTemplate slot as a pending path in diagnostics', () => {
+    const ctx = createContext();
+    compositionStorage.run(ctx, () =>
+      tokenRegistryStorage.run(createTokenRegistry(), () => {
+        class TestComp extends Composition {
+          svc: Resource;
+          dm: Resource;
+          constructor() {
+            super();
+            this.svc = new Resource(this, 'svc', {
+              apiVersion: 'serving.knative.dev/v1',
+              kind: 'Service',
+            });
+            const svcAny = this.svc as unknown as { metadata: { name: unknown } };
+            this.dm = new Resource(this, 'dm', {
+              apiVersion: 'serving.knative.dev/v1beta1',
+              kind: 'DomainMapping',
+              metadata: { name: `${svcAny.metadata.name}.example.com` },
+            });
+          }
+        }
+        const comp = new TestComp();
+        const state = diagnose(sequence(buildState(comp, [comp.svc, comp.dm])));
+
+        const diag = state.diagnostics.find((d) => d.resource === getResourceRef(comp.dm).id);
+        expect(diag?.reason).toBe('pending');
+        expect(diag?.pendingPaths).toEqual([
+          {
+            path: 'metadata.name',
+            waitingOn: { resource: getResourceRef(comp.svc).id, path: 'metadata.name' },
+          },
+        ]);
+      }),
+    );
+  });
+
+  describe('Resource.isRequirementResolved', () => {
+    const refKey = 'test.io/v1/Project/my-project';
+    const build = (requiredResources: Map<string, Record<string, unknown>[]>) => {
+      const ctx = { ...createContext(), requiredResources };
+      return compositionStorage.run(ctx, () => {
+        class TestComp extends Composition {
+          ext = Resource.fromExistingByName(this, 'test.io/v1', 'Project', 'my-project');
+          own = new Resource(this, 'own', { apiVersion: 'v1', kind: 'ConfigMap' });
+        }
+        const comp = new TestComp();
+        return [comp.ext.isRequirementResolved(), comp.own.isRequirementResolved()];
+      });
+    };
+
+    it('is false before Crossplane has answered the lookup', () => {
+      expect(build(new Map())[0]).toBe(false);
+    });
+
+    it('is true when the lookup was answered with no matches', () => {
+      expect(build(new Map([[refKey, []]]))[0]).toBe(true);
+    });
+
+    it('is true when the lookup was answered with a match', () => {
+      expect(build(new Map([[refKey, [{ metadata: { name: 'my-project' } }]]]))[0]).toBe(true);
+    });
+
+    it('is false for non-external resources', () => {
+      expect(build(new Map([[refKey, []]]))[1]).toBe(false);
+    });
+  });
+
   it('resolves a PendingTemplate when observed data is available', () => {
     const ctx = createContext();
     compositionStorage.run(ctx, () =>
