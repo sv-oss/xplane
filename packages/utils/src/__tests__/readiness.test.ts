@@ -40,6 +40,105 @@ describe('buildSnapshot', () => {
     expect(s.readyReason).toBeUndefined();
   });
 
+  it.each([
+    { generation: 2, observedGeneration: 1, ready: false },
+    { generation: 2, observedGeneration: 2, ready: true },
+    { generation: 2, observedGeneration: 3, ready: false },
+    { generation: 2, observedGeneration: 0, ready: false },
+    { generation: 2, observedGeneration: undefined, ready: true },
+    { generation: undefined, observedGeneration: 2, ready: true },
+  ])('compares generation $generation with observedGeneration $observedGeneration', ({
+    generation,
+    observedGeneration,
+    ready,
+  }) => {
+    const object = obj({
+      conditions: [{ type: 'Ready', status: 'True', observedGeneration }],
+      xplane: { emittedResources: [{ nodePath: 'VPC', ready: true }], blockedResources: [] },
+    });
+    object.metadata = { name: 'foo', generation };
+    expect(buildSnapshot(object).ready).toBe(ready);
+  });
+
+  it.each([
+    {
+      label: 'blocked resources',
+      emittedResources: [{ nodePath: 'VPC', ready: true }],
+      blockedResources: [{ nodePath: 'Subnet' }],
+    },
+    {
+      label: 'unready resources',
+      emittedResources: [
+        { nodePath: 'VPC', ready: true },
+        { nodePath: 'Subnet', ready: false },
+      ],
+      blockedResources: [],
+    },
+    {
+      label: 'resources without a readiness result',
+      emittedResources: [{ nodePath: 'VPC' }],
+      blockedResources: [],
+    },
+  ])('rejects stale Ready=True with $label', ({ emittedResources, blockedResources }) => {
+    const s = buildSnapshot(
+      obj({
+        conditions: [{ type: 'Ready', status: 'True', reason: 'Available' }],
+        xplane: { emittedResources, blockedResources },
+      }),
+    );
+    expect(s.ready).toBe(false);
+    expect(s.readyReason).toBe('Available');
+    expect(s.xplane?.emittedResources).toHaveLength(emittedResources.length);
+    expect(s.xplane?.blockedResources).toHaveLength(blockedResources.length);
+  });
+
+  it.each([
+    { emittedResources: [] },
+    { emittedResources: [{ nodePath: 'VPC', ready: true }] },
+  ])('accepts Ready=True when all reported resources are ready: $emittedResources', ({
+    emittedResources,
+  }) => {
+    const s = buildSnapshot(
+      obj({
+        conditions: [{ type: 'Ready', status: 'True' }],
+        xplane: { emittedResources, blockedResources: [] },
+      }),
+    );
+    expect(s.ready).toBe(true);
+  });
+
+  it('requires Ready=True even when all reported resources are ready', () => {
+    const s = buildSnapshot(
+      obj({
+        conditions: [{ type: 'Ready', status: 'False' }],
+        xplane: {
+          emittedResources: [{ nodePath: 'VPC', ready: true }],
+          blockedResources: [],
+        },
+      }),
+    );
+    expect(s.ready).toBe(false);
+  });
+
+  it.each([
+    'reconcile failed',
+    undefined,
+  ])('preserves error and throttle details when xplane vetoes readiness: %s', (message) => {
+    const s = buildSnapshot(
+      obj({
+        conditions: [
+          { type: 'Ready', status: 'True' },
+          { type: 'Synced', status: 'False', reason: 'ReconcileError', message },
+          { type: 'Responsive', status: 'False', reason: 'WatchCircuitOpen' },
+        ],
+        xplane: { emittedResources: [], blockedResources: [{ nodePath: 'VPC' }] },
+      }),
+    );
+    expect(s.ready).toBe(false);
+    expect(s.syncError).toEqual({ reason: 'ReconcileError', message: message ?? '' });
+    expect(s.updatesThrottled).toBe(true);
+  });
+
   it('ignores malformed condition entries', () => {
     const s = buildSnapshot(obj({ conditions: [null, 'bad', { type: 'Ready', status: 'False' }] }));
     expect(s.ready).toBe(false);

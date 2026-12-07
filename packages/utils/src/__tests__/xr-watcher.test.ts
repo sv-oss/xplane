@@ -61,7 +61,13 @@ const namespacedRef: XrRef = {
 const clusterRef: XrRef = { ...namespacedRef, namespaced: false };
 delete (clusterRef as { namespace?: string }).namespace;
 
-function makeXr(opts: { ready?: boolean; uid?: string; xplane?: unknown }): KubernetesObject {
+function makeXr(opts: {
+  ready?: boolean;
+  uid?: string;
+  xplane?: unknown;
+  generation?: number;
+  observedGeneration?: number;
+}): KubernetesObject {
   return {
     apiVersion: 'platform.example.com/v1alpha1',
     kind: 'XProject',
@@ -70,9 +76,19 @@ function makeXr(opts: { ready?: boolean; uid?: string; xplane?: unknown }): Kube
       namespace: 'default',
       uid: opts.uid ?? 'uid-1',
       resourceVersion: '10',
+      generation: opts.generation,
     },
     status: {
-      conditions: opts.ready ? [{ type: 'Ready', status: 'True', reason: 'Available' }] : [],
+      conditions: opts.ready
+        ? [
+            {
+              type: 'Ready',
+              status: 'True',
+              reason: 'Available',
+              observedGeneration: opts.observedGeneration,
+            },
+          ]
+        : [],
       ...(opts.xplane !== undefined ? { xplane: opts.xplane } : {}),
     },
   } as unknown as KubernetesObject;
@@ -152,6 +168,72 @@ describe('createXrWatcher', () => {
     w.stop();
     await collect;
     expect(events.filter((e) => e.type === 'ready')).toHaveLength(1);
+  });
+
+  it('keeps waiting through replayed Ready=True until the reported resources are ready', async () => {
+    const w = createXrWatcher({
+      kubeConfig: {} as KubeConfig,
+      ref: namespacedRef,
+      disableEvents: true,
+    });
+    const events: XrEvent[] = [];
+    const collect = (async () => {
+      for await (const event of w) events.push(event);
+    })();
+    const resolved = vi.fn();
+    const waiting = awaitReady(w).then((snapshot) => {
+      resolved(snapshot);
+      return snapshot;
+    });
+
+    calls[0]?.onEvent('ADDED', makeXr({ ready: false }));
+    calls[0]?.onEvent('MODIFIED', makeXr({ ready: true, generation: 2, observedGeneration: 1 }));
+    calls[0]?.onEvent(
+      'MODIFIED',
+      makeXr({
+        ready: true,
+        generation: 2,
+        observedGeneration: 2,
+        xplane: {
+          emittedResources: [{ nodePath: 'VPC', ready: true }],
+          blockedResources: [{ nodePath: 'Subnet' }],
+        },
+      }),
+    );
+    calls[0]?.onEvent(
+      'MODIFIED',
+      makeXr({
+        ready: true,
+        generation: 2,
+        observedGeneration: 2,
+        xplane: {
+          emittedResources: [{ nodePath: 'Subnet', ready: false }],
+          blockedResources: [],
+        },
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(resolved).not.toHaveBeenCalled();
+    expect(events.filter((event) => event.type === 'ready')).toHaveLength(0);
+
+    const readyXr = makeXr({
+      ready: true,
+      generation: 2,
+      observedGeneration: 2,
+      xplane: {
+        emittedResources: [{ nodePath: 'Subnet', ready: true }],
+        blockedResources: [],
+      },
+    });
+    calls[0]?.onEvent('MODIFIED', readyXr);
+    expect((await waiting).object).toBe(readyXr);
+    w.stop();
+    await w.done;
+    await collect;
+    expect(events.filter((event) => event.type === 'ready')).toHaveLength(1);
+    expect(
+      events.filter((event) => event.type === 'snapshot').map((event) => event.snapshot.ready),
+    ).toEqual([false, false, false, false, true]);
   });
 
   it('starts the events watch once the first uid is observed', async () => {

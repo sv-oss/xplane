@@ -63,7 +63,7 @@ export interface ResourceRef {
 export interface XrSnapshot {
   /** The full XR object from the API server. */
   object: KubernetesObject;
-  /** True when a `Ready` condition with `status: "True"` is present. */
+  /** True when `Ready=True`, available generations match, and optional `status.xplane` reports no blocked or unready resources. */
   ready: boolean;
   /** Reason of the `Ready` condition, if any. */
   readyReason?: string;

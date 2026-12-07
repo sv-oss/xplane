@@ -2,12 +2,12 @@ import type { XrSnapshot } from './types.js';
 import type { XrWatcher } from './xr-watcher.js';
 
 export interface AwaitReadyOptions {
-  /** Maximum time in ms to wait for `Ready=True` before rejecting. */
+  /** Maximum time in ms to wait for snapshot readiness before rejecting. */
   timeoutMs?: number;
 }
 
 /**
- * Resolve when the watcher observes its first `Ready=True` snapshot. Rejects on
+ * Resolve when the watcher observes its first ready snapshot. Rejects on
  * the watcher's first error, if the stream ends without becoming ready, or on
  * `timeoutMs`.
  *

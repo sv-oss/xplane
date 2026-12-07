@@ -25,7 +25,7 @@ export interface XrWatcher extends AsyncIterable<XrEvent> {
 
 /**
  * Subscribe to live updates of a single XR. Emits a `snapshot` on every observed
- * change, a one-shot `ready` when the XR's `Ready` condition first becomes True,
+ * change, a one-shot `ready` when the XR first satisfies snapshot readiness,
  * and (unless disabled) `k8s-event` items for Kubernetes Events targeting the XR.
  *
  * The watcher uses list-then-watch with auto-reconnect — no polling.

@@ -6,6 +6,7 @@ interface Condition {
   status?: string;
   reason?: string;
   message?: string;
+  observedGeneration?: number;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -31,6 +32,8 @@ export function buildSnapshot(object: KubernetesObject): XrSnapshot {
           status: asString(c.status),
           reason: asString(c.reason),
           message: asString(c.message),
+          observedGeneration:
+            typeof c.observedGeneration === 'number' ? c.observedGeneration : undefined,
         });
       }
     }
@@ -38,10 +41,19 @@ export function buildSnapshot(object: KubernetesObject): XrSnapshot {
   const ready = conditions.find((c) => c.type === 'Ready');
   const responsive = conditions.find((c) => c.type === 'Responsive');
   const synced = conditions.find((c) => c.type === 'Synced');
+  const xplane = parseXplane(status);
+  const generation = object.metadata?.generation;
 
   const snapshot: XrSnapshot = {
     object,
-    ready: ready?.status === 'True',
+    // Crossplane can replay Ready=True while applying the current xplane status.
+    ready:
+      ready?.status === 'True' &&
+      (ready.observedGeneration === undefined ||
+        generation === undefined ||
+        ready.observedGeneration === generation) &&
+      (!xplane ||
+        (xplane.blockedResources.length === 0 && xplane.emittedResources.every((r) => r.ready))),
     resourceRefs: parseResourceRefs(status),
   };
   if (ready?.reason !== undefined) snapshot.readyReason = ready.reason;
@@ -56,7 +68,6 @@ export function buildSnapshot(object: KubernetesObject): XrSnapshot {
     };
   }
 
-  const xplane = parseXplane(status);
   if (xplane) snapshot.xplane = xplane;
 
   return snapshot;
