@@ -4,6 +4,7 @@ import {
   getObservedDocument,
   getResourceRef,
   isExternal,
+  type Resource,
 } from '../core/resource.js';
 import { Pending, PendingMerge, PendingTemplate } from '../tracking/index.js';
 
@@ -56,8 +57,16 @@ export function diagnose(state: PipelineState): PipelineState {
     });
   }
 
-  // For each blocked resource, find pending paths
+  const resourceById = new Map<string, Resource>();
+  for (const resource of state.resources) resourceById.set(getResourceRef(resource).id, resource);
+
+  // For each blocked resource, find pending paths. `referenceBlockedIds` only
+  // counts resources blocked by a direct reference or merge, not by an
+  // interpolated string: the root-cause filter below uses it to hide cascading
+  // diagnostics, and a template-blocked resource must not hide its dependents'
+  // waiting paths.
   const pendingDiagnostics: DiagnosticReport[] = [];
+  const referenceBlockedIds = new Set<string>();
   for (const resource of state.resources) {
     if (isExternal(resource)) continue;
 
@@ -69,7 +78,9 @@ export function diagnose(state: PipelineState): PipelineState {
     if (sortResult.order === null && sortResult.cycle?.includes(ref.id)) continue;
 
     const desired = getDesiredDocument(resource);
-    const pendingPaths = findPendingPaths(desired, '');
+    const pendingPaths = findPendingPaths(desired, '', resourceById);
+    if (findPendingPaths(desired, '', resourceById, false).length > 0)
+      referenceBlockedIds.add(ref.id);
 
     if (pendingPaths.length > 0) {
       pendingDiagnostics.push({
@@ -86,7 +97,7 @@ export function diagnose(state: PipelineState): PipelineState {
   const notFoundIds = new Set(
     diagnostics.filter((d) => d.reason === 'not-found').map((d) => d.resource),
   );
-  const blockedIds = new Set(pendingDiagnostics.map((d) => d.resource));
+  const blockedIds = referenceBlockedIds;
 
   for (const diag of pendingDiagnostics) {
     const isRootCause = diag.pendingPaths?.some((p) => {
@@ -120,10 +131,15 @@ export function diagnose(state: PipelineState): PipelineState {
 
 /**
  * Recursively find all Pending markers in a document and report their source.
+ * For a {@link PendingTemplate} only the slots whose source value is still
+ * unobserved are reported (a partially resolved template leaves the whole
+ * template in place). Pass `includeTemplates: false` to skip templates.
  */
 function findPendingPaths(
   obj: unknown,
   basePath: string,
+  resourceById: ReadonlyMap<string, Resource>,
+  includeTemplates = true,
 ): Array<{ path: string; waitingOn: { resource: string; path: string } }> {
   const results: Array<{ path: string; waitingOn: { resource: string; path: string } }> = [];
 
@@ -142,13 +158,17 @@ function findPendingPaths(
       path: basePath,
       waitingOn: { resource: obj.source.id, path: obj.path },
     });
-    results.push(...findPendingPaths(obj.overrides, basePath));
+    results.push(...findPendingPaths(obj.overrides, basePath, resourceById, includeTemplates));
     return results;
   }
   if (PendingTemplate.is(obj)) {
-    // A string interpolating one or more unresolved values; each slot is a
-    // separate thing the resource is waiting for.
+    if (!includeTemplates) return results;
+    // A string interpolating one or more values; each still-unobserved slot is
+    // a separate thing the resource is waiting for.
     for (const slot of obj.slots) {
+      const source = resourceById.get(slot.source.id);
+      const observed = source ? getObservedDocument(source) : undefined;
+      if (observed && getNestedValue(observed, slot.path) != null) continue;
       results.push({ path: basePath, waitingOn: { resource: slot.source.id, path: slot.path } });
     }
     return results;
@@ -158,14 +178,23 @@ function findPendingPaths(
   if (Array.isArray(obj)) {
     for (let i = 0; i < obj.length; i++) {
       const childPath = basePath ? `${basePath}[${i}]` : `[${i}]`;
-      results.push(...findPendingPaths(obj[i], childPath));
+      results.push(...findPendingPaths(obj[i], childPath, resourceById, includeTemplates));
     }
     return results;
   }
 
   for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
     const childPath = basePath ? `${basePath}.${key}` : key;
-    results.push(...findPendingPaths(value, childPath));
+    results.push(...findPendingPaths(value, childPath, resourceById, includeTemplates));
   }
   return results;
+}
+
+function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
+  let current: unknown = obj;
+  for (const segment of path.split('.')) {
+    if (current === null || typeof current !== 'object') return undefined;
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
 }

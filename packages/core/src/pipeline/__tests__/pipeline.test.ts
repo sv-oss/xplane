@@ -1479,18 +1479,70 @@ describe('Pipeline: PendingTemplate (template literal support)', () => {
     );
   });
 
+  describe('PendingTemplate diagnostics with dependents', () => {
+    const build = () => {
+      const ctx = createContext();
+      return compositionStorage.run(ctx, () =>
+        tokenRegistryStorage.run(createTokenRegistry(), () => {
+          class TestComp extends Composition {
+            a: Resource;
+            b: Resource;
+            c: Resource;
+            constructor() {
+              super();
+              this.a = new Resource(this, 'a', { apiVersion: 'v1', kind: 'ConfigMap' });
+              this.b = new Resource(this, 'b', { apiVersion: 'v1', kind: 'ConfigMap' });
+              const a = this.a as unknown as { status: { x: unknown; y: unknown } };
+              const b = this.b as unknown as { metadata: { name: unknown } };
+              (this.b as unknown as { data: unknown }).data = {
+                joined: `${a.status.x}-${a.status.y}`,
+              };
+              this.c = new Resource(this, 'c', { apiVersion: 'v1', kind: 'ConfigMap' });
+              (this.c as unknown as { data: unknown }).data = { fromB: b.metadata.name };
+            }
+          }
+          return new TestComp();
+        }),
+      );
+    };
+
+    it('still reports a dependent of a template-blocked resource', () => {
+      const comp = build();
+      const diagnosed = diagnose(sequence(buildState(comp, [comp.a, comp.b, comp.c])));
+      const cDiag = diagnosed.diagnostics.find((d) => d.resource === getResourceRef(comp.c).id);
+      expect(cDiag?.pendingPaths).toEqual([
+        {
+          path: 'data.fromB',
+          waitingOn: { resource: getResourceRef(comp.b).id, path: 'metadata.name' },
+        },
+      ]);
+    });
+
+    it('reports only the slots of a partially resolved template that are still unobserved', () => {
+      const comp = build();
+      hydrateObserved(comp.a, { status: { x: 'ready' } });
+      const diagnosed = diagnose(sequence(buildState(comp, [comp.a, comp.b, comp.c])));
+      const bDiag = diagnosed.diagnostics.find((d) => d.resource === getResourceRef(comp.b).id);
+      expect(bDiag?.pendingPaths).toEqual([
+        {
+          path: 'data.joined',
+          waitingOn: { resource: getResourceRef(comp.a).id, path: 'status.y' },
+        },
+      ]);
+    });
+  });
+
   describe('Resource.isRequirementResolved', () => {
     const refKey = 'test.io/v1/Project/my-project';
     const build = (requiredResources: Map<string, Record<string, unknown>[]>) => {
       const ctx = { ...createContext(), requiredResources };
-      return compositionStorage.run(ctx, () => {
-        class TestComp extends Composition {
-          ext = Resource.fromExistingByName(this, 'test.io/v1', 'Project', 'my-project');
-          own = new Resource(this, 'own', { apiVersion: 'v1', kind: 'ConfigMap' });
-        }
-        const comp = new TestComp();
-        return [comp.ext.isRequirementResolved(), comp.own.isRequirementResolved()];
-      });
+      class TestComp extends Composition {
+        ext = Resource.fromExistingByName(this, 'test.io/v1', 'Project', 'my-project');
+        own = new Resource(this, 'own', { apiVersion: 'v1', kind: 'ConfigMap' });
+      }
+      const comp = compositionStorage.run(ctx, () => new TestComp());
+      // Evaluated after the construction scope has exited, as readiness checks are.
+      return [comp.ext.isRequirementResolved(), comp.own.isRequirementResolved()];
     };
 
     it('is false before Crossplane has answered the lookup', () => {
@@ -1503,6 +1555,17 @@ describe('Pipeline: PendingTemplate (template literal support)', () => {
 
     it('is true when the lookup was answered with a match', () => {
       expect(build(new Map([[refKey, [{ metadata: { name: 'my-project' } }]]]))[0]).toBe(true);
+    });
+
+    it('is true after hydration answers a lookup that was not in the construction context', () => {
+      const ctx = createContext();
+      class TestComp extends Composition {
+        ext = Resource.fromExistingByName(this, 'test.io/v1', 'Project', 'my-project');
+      }
+      const comp = compositionStorage.run(ctx, () => new TestComp());
+      expect(comp.ext.isRequirementResolved()).toBe(false);
+      hydrate(buildState(comp, [comp.ext], new Map(), new Map([[refKey, []]])));
+      expect(comp.ext.isRequirementResolved()).toBe(true);
     });
 
     it('is false for non-external resources', () => {

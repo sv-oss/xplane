@@ -81,6 +81,12 @@ interface ResourceInternals {
   external: boolean;
   /** For external resources: the lookup key. */
   externalRef?: ExternalResourceRef;
+  /**
+   * For external resources: Crossplane has answered the lookup (possibly with
+   * no match). Captured at construction and hydration rather than read from the
+   * ambient composition context, so it stays valid after that scope exits.
+   */
+  requirementResolved?: boolean;
   /** Framework config. */
   config: ResourceConfig;
   /** Custom readiness checks registered by the composition author. */
@@ -224,9 +230,7 @@ export class Resource extends Construct {
    * the lookup key is still unresolved.
    */
   isRequirementResolved(): boolean {
-    const ref = getResourceInternals(this).externalRef;
-    if (!ref) return false;
-    return compositionStorage.getStore()?.requiredResources.has(ref.refKey) ?? false;
+    return getResourceInternals(this).requirementResolved === true;
   }
 
   /**
@@ -314,6 +318,7 @@ export class Resource extends Construct {
     if (ctx) {
       const list = ctx.requiredResources.get(refKey);
       if (list) {
+        internal.requirementResolved = true;
         Object.assign(internal.observed, pickSingle(list, refKey));
       }
     }
@@ -360,6 +365,7 @@ export class Resource extends Construct {
     if (ctx) {
       const list = ctx.requiredResources.get(refKey);
       if (list) {
+        internal.requirementResolved = true;
         Object.assign(internal.observed, pickSingle(list, refKey));
       }
     }
@@ -492,6 +498,11 @@ export function getObservedDocument(resource: Resource): Record<string, unknown>
 export function hydrateObserved(resource: Resource, data: Record<string, unknown>): void {
   const internal = getResourceInternals(resource);
   Object.assign(internal.observed, data);
+}
+
+/** Record that Crossplane has answered this external resource's lookup. */
+export function markRequirementResolved(resource: Resource): void {
+  getResourceInternals(resource).requirementResolved = true;
 }
 
 export function isExternal(resource: Resource): boolean {
