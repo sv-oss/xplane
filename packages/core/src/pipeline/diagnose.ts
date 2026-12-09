@@ -144,11 +144,15 @@ function findPendingPaths(
   obj: unknown,
   basePath: string,
   resourceById: ReadonlyMap<string, Resource>,
+  filterResolved = false,
 ): Array<{ path: string; waitingOn: { resource: string; path: string } }> {
   const results: Array<{ path: string; waitingOn: { resource: string; path: string } }> = [];
 
   if (obj === null || obj === undefined) return results;
   if (Pending.is(obj)) {
+    if (filterResolved && getObservedValue(resourceById, obj.source.id, obj.path) !== undefined) {
+      return results;
+    }
     results.push({
       path: basePath,
       waitingOn: { resource: obj.source.id, path: obj.path },
@@ -157,12 +161,17 @@ function findPendingPaths(
   }
   if (PendingMerge.is(obj)) {
     // The node is blocked on its base reference; also surface any nested
-    // pending markers held in the local overrides.
-    results.push({
-      path: basePath,
-      waitingOn: { resource: obj.source.id, path: obj.path },
-    });
-    results.push(...findPendingPaths(obj.overrides, basePath, resourceById));
+    // pending markers held in the local overrides. While the base is missing
+    // the overrides are left unresolved, so markers whose source is already
+    // observed are not waits and must be filtered out.
+    const baseValue = getObservedValue(resourceById, obj.source.id, obj.path);
+    if (!filterResolved || baseValue === undefined || baseValue === null) {
+      results.push({
+        path: basePath,
+        waitingOn: { resource: obj.source.id, path: obj.path },
+      });
+    }
+    results.push(...findPendingPaths(obj.overrides, basePath, resourceById, true));
     return results;
   }
   if (PendingTemplate.is(obj)) {
@@ -181,16 +190,26 @@ function findPendingPaths(
   if (Array.isArray(obj)) {
     for (let i = 0; i < obj.length; i++) {
       const childPath = basePath ? `${basePath}[${i}]` : `[${i}]`;
-      results.push(...findPendingPaths(obj[i], childPath, resourceById));
+      results.push(...findPendingPaths(obj[i], childPath, resourceById, filterResolved));
     }
     return results;
   }
 
   for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
     const childPath = basePath ? `${basePath}.${key}` : key;
-    results.push(...findPendingPaths(value, childPath, resourceById));
+    results.push(...findPendingPaths(value, childPath, resourceById, filterResolved));
   }
   return results;
+}
+
+function getObservedValue(
+  resourceById: ReadonlyMap<string, Resource>,
+  id: string,
+  path: string,
+): unknown {
+  const source = resourceById.get(id);
+  const observed = source ? getObservedDocument(source) : undefined;
+  return observed ? getNestedValue(observed, path) : undefined;
 }
 
 function getNestedValue(obj: Record<string, unknown>, path: string): unknown {

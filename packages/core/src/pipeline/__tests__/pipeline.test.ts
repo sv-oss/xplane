@@ -2220,6 +2220,37 @@ describe('Pipeline: PendingMerge (clone-and-override)', () => {
     });
   });
 
+  it('does not report an already-observed override reference as a wait when the base is unobserved', () => {
+    const ctx = createContext();
+    compositionStorage.run(ctx, () => {
+      class SelfRefComp extends Composition {
+        b = new Resource(this, 'b', { apiVersion: 'v1', kind: 'B' });
+        a = new Resource(this, 'a', { apiVersion: 'v1', kind: 'A' });
+        constructor() {
+          super();
+          // biome-ignore lint/suspicious/noExplicitAny: deep proxy chaining in tests
+          const bAny = this.b as any;
+          // biome-ignore lint/suspicious/noExplicitAny: deep proxy chaining in tests
+          const aAny = this.a as any;
+          aAny.spec.foo = bAny.spec.foo;
+          // An override that reads a's own (already observed) status.
+          aAny.spec.foo.owner = aAny.status.id;
+        }
+      }
+      const comp = new SelfRefComp();
+      hydrateObserved(comp.a, { status: { id: 'abc' } });
+      const state = buildState(comp, [comp.b, comp.a]);
+      resolve(state);
+
+      const diagnosed = diagnose(sequence(state));
+      const aId = getResourceRef(comp.a).id;
+      expect(diagnosed.diagnostics.some((d) => d.reason === 'cycle')).toBe(false);
+      expect(diagnosed.pendingPathsByResource?.get(aId)?.map((p) => p.waitingOn)).toEqual([
+        { resource: getResourceRef(comp.b).id, path: 'spec.foo' },
+      ]);
+    });
+  });
+
   it('resolves a PendingMerge nested inside an array', () => {
     const ctx = createContext();
     compositionStorage.run(ctx, () => {
