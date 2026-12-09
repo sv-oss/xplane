@@ -1550,6 +1550,33 @@ describe('Pipeline: PendingTemplate (template literal support)', () => {
       ]);
     });
 
+    it('reports a cycle when pending values wait on each other', () => {
+      const ctx = createContext();
+      const comp = compositionStorage.run(ctx, () =>
+        tokenRegistryStorage.run(createTokenRegistry(), () => {
+          class TestComp extends Composition {
+            a = new Resource(this, 'a', { apiVersion: 'v1', kind: 'ConfigMap' });
+            b = new Resource(this, 'b', { apiVersion: 'v1', kind: 'ConfigMap' });
+            constructor() {
+              super();
+              const a = this.a as unknown as { status: { x: unknown } };
+              const b = this.b as unknown as { status: { y: unknown } };
+              (this.a as unknown as { data: unknown }).data = { url: `https://${b.status.y}` };
+              (this.b as unknown as { data: unknown }).data = { ref: a.status.x };
+            }
+          }
+          return new TestComp();
+        }),
+      );
+      const diagnosed = diagnose(sequence(buildState(comp, [comp.a, comp.b])));
+      const aId = getResourceRef(comp.a).id;
+      const bId = getResourceRef(comp.b).id;
+
+      const cycle = diagnosed.diagnostics.filter((d) => d.reason === 'cycle');
+      expect(cycle).toHaveLength(1);
+      expect(cycle[0]!.cycle).toEqual([aId, bId, aId]);
+    });
+
     it('reports only the slots of a partially resolved template that are still unobserved', () => {
       const comp = build();
       hydrateObserved(comp.a, { status: { x: 'ready' } });

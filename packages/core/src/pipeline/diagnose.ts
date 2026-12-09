@@ -107,6 +107,14 @@ export function diagnose(state: PipelineState): PipelineState {
     }
   }
 
+  // Pending references are not graph edges, so a circular wait made only of
+  // pending values (A's template waits on B, B waits on A) is invisible to the
+  // graph cycle check above. Every member of such a cycle waits only on other
+  // blocked resources, so the filter drops them all; report the cycle itself.
+  for (const cycle of findPendingCycles(pendingPathsByResource)) {
+    diagnostics.push({ resource: cycle[0]!, reason: 'cycle', cycle });
+  }
+
   // Emit `dependency` diagnostics for resources blocked by explicit
   // construct-level dependencies (node.addDependency). These are emitted in
   // addition to any pending/cycle/not-found diagnostic for the same resource
@@ -192,4 +200,42 @@ function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
     current = (current as Record<string, unknown>)[segment];
   }
   return current;
+}
+
+/**
+ * Find circular waits among blocked resources: resources whose pending paths
+ * point (directly or transitively) back at themselves. Each cycle is returned
+ * once, as a path that ends with its first member repeated (matching the
+ * graph cycle diagnostic).
+ */
+function findPendingCycles(
+  pendingPathsByResource: ReadonlyMap<string, ReadonlyArray<{ waitingOn: { resource: string } }>>,
+): string[][] {
+  const cycles: string[][] = [];
+  const seen = new Set<string>();
+  const done = new Set<string>();
+  const stack: string[] = [];
+
+  const visit = (id: string): void => {
+    const onStack = stack.indexOf(id);
+    if (onStack !== -1) {
+      const members = stack.slice(onStack);
+      const key = [...members].sort().join('\0');
+      if (!seen.has(key)) {
+        seen.add(key);
+        cycles.push([...members, id]);
+      }
+      return;
+    }
+    if (done.has(id)) return;
+    stack.push(id);
+    for (const path of pendingPathsByResource.get(id) ?? []) {
+      if (pendingPathsByResource.has(path.waitingOn.resource)) visit(path.waitingOn.resource);
+    }
+    stack.pop();
+    done.add(id);
+  };
+
+  for (const id of pendingPathsByResource.keys()) visit(id);
+  return cycles;
 }
