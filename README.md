@@ -66,6 +66,16 @@ xplane is inspired by:
   - `npx @xplane/utils watch <resource>/<name> [-n <ns>]` — block until the XR becomes Ready, surfacing blocked resources, sync errors, and warning events
   - `npx @xplane/utils get-status <resource>/<name> [-n <ns>] [-o dot|json]` — print the XR's `.status` as dot-notation lines or JSON (excludes `status.xplane` and `status.conditions` by default; opt-in via `--include-xplane` / `--include-conditions`)
 
+The watcher requires `Ready=True` before it reports readiness.
+If both values are present, the `Ready` condition's `observedGeneration` must match the resource's `metadata.generation`.
+If either generation value is absent, the watcher skips that comparison.
+
+If `status.xplane` is present, the watcher also requires no blocked resources and all emitted resources to be ready.
+This can prevent early exits when Crossplane replays a stale condition, as described in [crossplane/crossplane#8033](https://github.com/crossplane/crossplane/issues/8033).
+To enable this guard, set `this.emitXplaneStatus = true` in the composition and declare `status.xplane` in the XRD schema.
+Without that payload, the watcher uses the `Ready` condition and its generation, so it cannot detect stale conditions within the same generation.
+The watcher also cannot detect a stale `Ready=True` when every reported resource appears ready.
+
 ## Architecture
 
 The runtime (`@xplane/function`) and framework (`@xplane/core`) communicate via a plain-data contract:
