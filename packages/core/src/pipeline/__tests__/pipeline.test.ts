@@ -1506,14 +1506,46 @@ describe('Pipeline: PendingTemplate (template literal support)', () => {
       );
     };
 
-    it('still reports a dependent of a template-blocked resource', () => {
+    it('reports only the root cause as a diagnostic but keeps waiting paths for every blocked resource', () => {
       const comp = build();
       const diagnosed = diagnose(sequence(buildState(comp, [comp.a, comp.b, comp.c])));
-      const cDiag = diagnosed.diagnostics.find((d) => d.resource === getResourceRef(comp.c).id);
-      expect(cDiag?.pendingPaths).toEqual([
+      const bId = getResourceRef(comp.b).id;
+      const cId = getResourceRef(comp.c).id;
+
+      // C only waits on the blocked B, so the root-cause list omits it...
+      expect(diagnosed.diagnostics.some((d) => d.resource === cId)).toBe(false);
+      expect(diagnosed.diagnostics.some((d) => d.resource === bId)).toBe(true);
+      // ...but its waiting paths are still available for the status.
+      expect(diagnosed.pendingPathsByResource?.get(cId)).toEqual([
+        { path: 'data.fromB', waitingOn: { resource: bId, path: 'metadata.name' } },
+      ]);
+    });
+
+    it('keeps waiting paths for a template whose slots all wait on a not-found external', () => {
+      const ctx = createContext();
+      const comp = compositionStorage.run(ctx, () =>
+        tokenRegistryStorage.run(createTokenRegistry(), () => {
+          class TestComp extends Composition {
+            ext = Resource.fromExistingByName(this, 'test.io/v1', 'Project', 'missing');
+            b = new Resource(this, 'b', { apiVersion: 'v1', kind: 'ConfigMap' });
+            constructor() {
+              super();
+              const ext = this.ext as unknown as { status: { url: unknown } };
+              (this.b as unknown as { data: unknown }).data = { url: `https://${ext.status.url}` };
+            }
+          }
+          return new TestComp();
+        }),
+      );
+      const diagnosed = diagnose(sequence(buildState(comp, [comp.ext, comp.b])));
+      const bId = getResourceRef(comp.b).id;
+
+      expect(diagnosed.diagnostics.some((d) => d.reason === 'not-found')).toBe(true);
+      expect(diagnosed.diagnostics.some((d) => d.resource === bId)).toBe(false);
+      expect(diagnosed.pendingPathsByResource?.get(bId)).toEqual([
         {
-          path: 'data.fromB',
-          waitingOn: { resource: getResourceRef(comp.b).id, path: 'metadata.name' },
+          path: 'data.url',
+          waitingOn: { resource: getResourceRef(comp.ext).id, path: 'status.url' },
         },
       ]);
     });

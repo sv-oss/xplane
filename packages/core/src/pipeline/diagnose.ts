@@ -60,13 +60,11 @@ export function diagnose(state: PipelineState): PipelineState {
   const resourceById = new Map<string, Resource>();
   for (const resource of state.resources) resourceById.set(getResourceRef(resource).id, resource);
 
-  // For each blocked resource, find pending paths. `referenceBlockedIds` only
-  // counts resources blocked by a direct reference or merge, not by an
-  // interpolated string: the root-cause filter below uses it to hide cascading
-  // diagnostics, and a template-blocked resource must not hide its dependents'
-  // waiting paths.
+  // For each blocked resource, find pending paths. The full set is kept in
+  // `pendingPathsByResource` so every blocked resource can say what it waits
+  // for; only root causes are added to `diagnostics` (below).
   const pendingDiagnostics: DiagnosticReport[] = [];
-  const referenceBlockedIds = new Set<string>();
+  const pendingPathsByResource = new Map<string, NonNullable<DiagnosticReport['pendingPaths']>>();
   for (const resource of state.resources) {
     if (isExternal(resource)) continue;
 
@@ -79,10 +77,9 @@ export function diagnose(state: PipelineState): PipelineState {
 
     const desired = getDesiredDocument(resource);
     const pendingPaths = findPendingPaths(desired, '', resourceById);
-    if (findPendingPaths(desired, '', resourceById, false).length > 0)
-      referenceBlockedIds.add(ref.id);
 
     if (pendingPaths.length > 0) {
+      pendingPathsByResource.set(ref.id, pendingPaths);
       pendingDiagnostics.push({
         resource: ref.id,
         reason: 'pending',
@@ -97,7 +94,7 @@ export function diagnose(state: PipelineState): PipelineState {
   const notFoundIds = new Set(
     diagnostics.filter((d) => d.reason === 'not-found').map((d) => d.resource),
   );
-  const blockedIds = referenceBlockedIds;
+  const blockedIds = new Set(pendingDiagnostics.map((d) => d.resource));
 
   for (const diag of pendingDiagnostics) {
     const isRootCause = diag.pendingPaths?.some((p) => {
@@ -126,20 +123,19 @@ export function diagnose(state: PipelineState): PipelineState {
     }
   }
 
-  return { ...state, diagnostics };
+  return { ...state, diagnostics, pendingPathsByResource };
 }
 
 /**
  * Recursively find all Pending markers in a document and report their source.
  * For a {@link PendingTemplate} only the slots whose source value is still
  * unobserved are reported (a partially resolved template leaves the whole
- * template in place). Pass `includeTemplates: false` to skip templates.
+ * template in place).
  */
 function findPendingPaths(
   obj: unknown,
   basePath: string,
   resourceById: ReadonlyMap<string, Resource>,
-  includeTemplates = true,
 ): Array<{ path: string; waitingOn: { resource: string; path: string } }> {
   const results: Array<{ path: string; waitingOn: { resource: string; path: string } }> = [];
 
@@ -158,11 +154,10 @@ function findPendingPaths(
       path: basePath,
       waitingOn: { resource: obj.source.id, path: obj.path },
     });
-    results.push(...findPendingPaths(obj.overrides, basePath, resourceById, includeTemplates));
+    results.push(...findPendingPaths(obj.overrides, basePath, resourceById));
     return results;
   }
   if (PendingTemplate.is(obj)) {
-    if (!includeTemplates) return results;
     // A string interpolating one or more values; each still-unobserved slot is
     // a separate thing the resource is waiting for.
     for (const slot of obj.slots) {
@@ -178,14 +173,14 @@ function findPendingPaths(
   if (Array.isArray(obj)) {
     for (let i = 0; i < obj.length; i++) {
       const childPath = basePath ? `${basePath}[${i}]` : `[${i}]`;
-      results.push(...findPendingPaths(obj[i], childPath, resourceById, includeTemplates));
+      results.push(...findPendingPaths(obj[i], childPath, resourceById));
     }
     return results;
   }
 
   for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
     const childPath = basePath ? `${basePath}.${key}` : key;
-    results.push(...findPendingPaths(value, childPath, resourceById, includeTemplates));
+    results.push(...findPendingPaths(value, childPath, resourceById));
   }
   return results;
 }

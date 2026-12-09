@@ -18,8 +18,18 @@ export interface PipelineState {
   observedRequired: ReadonlyMap<string, Record<string, unknown>[]>;
   /** Classification of resources after sequencing. */
   classification: Map<string, ResourceClassification>;
-  /** Diagnostics produced by the diagnose phase. */
+  /**
+   * Root-cause diagnostics produced by the diagnose phase. Cascading pending
+   * diagnostics (those that only wait on already-blocked or not-found
+   * resources) are filtered out.
+   */
   diagnostics: DiagnosticReport[];
+  /**
+   * Every blocked resource's still-pending paths, unfiltered, keyed by resource
+   * id. Used to describe what each blocked resource waits for in
+   * `status.xplane.blockedResources`. Populated by `diagnose`.
+   */
+  pendingPathsByResource?: Map<string, NonNullable<DiagnosticReport['pendingPaths']>>;
   /** Emitted desired resources (final output). */
   emitted: EmittedResource[];
   /** Desired XR status patches (from this.xr.status assignments). */
