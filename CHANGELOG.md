@@ -1,3 +1,14 @@
+## 1.14.1 (2026-12-09)
+
+### 🩹 Fixes
+
+- Prevent stale XR readiness ([#44](https://github.com/sv-oss/xplane/pull/44))
+
+### ❤️ Thank You
+
+- Chris Gatt @cgatt
+- Copilot @Copilot
+
 ## 1.14.0 (2026-10-13)
 
 ### 🚀 Features
