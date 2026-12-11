@@ -27,8 +27,8 @@ import { createTokenRegistry, tokenRegistryStorage } from './tracking/token-regi
  * with the runtime. It handles:
  * 1. Setting up internal context (DependencyGraph, EdgeCollector, ALS)
  * 2. Instantiating the Composition class
- * 3. Running the full pipeline (hydrate → resolve → sequence → diagnose → emit)
- * 4. Evaluating readiness per resource
+ * 3. Running the live rendering pipeline or automatic XR teardown
+ * 4. Evaluating readiness per live resource
  * 5. Returning a fully serializable CompositionResult
  *
  * The runtime never needs to access framework internals — everything it needs
@@ -97,6 +97,7 @@ export function runComposition<TSpec, TStatus, TContext extends object>(
 
   const externalResources: ExternalResourceRequest[] = [];
   for (const resource of state.resources) {
+    if (state.deletion) break;
     if (!isExternal(resource)) continue;
     const ref = getExternalRef(resource);
     if (!ref) continue;
@@ -153,6 +154,7 @@ export function runComposition<TSpec, TStatus, TContext extends object>(
   }
 
   return {
+    ...(state.deletion ? { deletion: state.deletion } : {}),
     resources,
     blockedResources,
     externalResources,

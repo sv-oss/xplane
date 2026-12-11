@@ -174,6 +174,7 @@ export class Simulator {
     // Check for missing existing resources
     const conditions: SimulationResult['conditions'] = [];
     for (const resource of result.resources) {
+      if (result.deletion) break;
       if (!isExternal(resource)) continue;
       const ref = getExternalRef(resource);
       if (!ref) continue;

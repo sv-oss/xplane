@@ -106,7 +106,7 @@ export class CompositionHandler implements FunctionHandler {
       return rsp;
     }
 
-    const blockedResources = result.blockedResources ?? [];
+    const blockedResources = result.deletion ? [] : (result.blockedResources ?? []);
 
     log?.info(
       {
@@ -144,7 +144,8 @@ export class CompositionHandler implements FunctionHandler {
     }
 
     // Build desired composed resources
-    const desired: Record<string, SdkResource> = getDesiredComposedResources(req) ?? {};
+    const desired: Record<string, SdkResource> = { ...(getDesiredComposedResources(req) ?? {}) };
+    for (const name of result.deletion?.removeResources ?? []) delete desired[name];
     for (const resource of result.resources) {
       const sdkRes = fromObject(resource.document);
       // Preserved resources are blocked but emitted as their observed state by the pipeline —
@@ -174,6 +175,12 @@ export class CompositionHandler implements FunctionHandler {
           desired[blockedKey] = sdkRes;
         }
       }
+    }
+    if (result.deletion) {
+      // The SDK setter deep-merges resources, which would resurrect omitted keys.
+      rsp.desired = { composite: rsp.desired?.composite, resources: desired };
+      normal(rsp, `Deleting composition: retaining ${result.resources.length} resources`);
+      return rsp;
     }
     setDesiredComposedResources(rsp, desired);
 

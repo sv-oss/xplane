@@ -1,12 +1,36 @@
 import { describe, expect, it } from 'vitest';
 
-import { DependencyGraph } from '../dependency-graph.js';
+import { collectDependencyPairs, DependencyGraph } from '../dependency-graph.js';
 import type { DependencyEdge, ResourceRef } from '../types.js';
 
 describe('DependencyGraph', () => {
   const vpc: ResourceRef = { id: 'vpc' };
   const subnet: ResourceRef = { id: 'subnet' };
   const app: ResourceRef = { id: 'app' };
+
+  it('normalizes and deduplicates explicit and implicit pairs without mutating the graph', () => {
+    const graph = new DependencyGraph();
+    graph.addExplicitDependency(subnet, vpc);
+    graph.addExplicitDependency(app, subnet);
+    graph.addExplicitDependency(vpc, vpc);
+    const pairs = collectDependencyPairs(graph, [
+      { from: vpc, fromPath: 'status.id', to: subnet, toPath: 'spec.id' },
+      { from: vpc, fromPath: 'status.id', to: subnet, toPath: 'spec.other' },
+      { from: vpc, fromPath: 'status.name', to: subnet, toPath: 'spec.name' },
+      { from: vpc, fromPath: 'status.id', to: vpc, toPath: 'spec.id' },
+    ]);
+    expect(pairs).toEqual([
+      {
+        byId: 'subnet',
+        ofId: 'vpc',
+        paths: new Set(['status.id', 'status.name']),
+        hasImplicit: true,
+        hasExplicit: true,
+      },
+      { byId: 'app', ofId: 'subnet', paths: new Set(), hasImplicit: false, hasExplicit: true },
+    ]);
+    expect(graph.edges).toEqual([]);
+  });
 
   it('addResource registers a resource', () => {
     const graph = new DependencyGraph();

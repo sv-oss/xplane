@@ -69,6 +69,39 @@ describe('Simulator.synthesize', () => {
 });
 
 describe('Simulator.run', () => {
+  it('simulates teardown without readiness or missing-external diagnostics', () => {
+    class Deleting extends Composition {
+      constructor() {
+        super();
+        const database = new Resource(this, 'database', { apiVersion: 'v1', kind: 'ConfigMap' });
+        const app = new Resource(this, 'app', { apiVersion: 'v1', kind: 'ConfigMap' });
+        app.node.addDependency(database);
+        app.node.addDependency(Resource.fromExistingByName(this, 'v1', 'Secret', 'credentials'));
+      }
+    }
+    const options = { xr: { metadata: { deletionTimestamp: '2026-12-11T00:00:00Z' } } };
+    const database = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'database' } };
+    const result = Simulator.synthesize(Deleting, options)
+      .withObserved([
+        database,
+        {
+          apiVersion: 'v1',
+          kind: 'ConfigMap',
+          metadata: { name: 'app', deletionTimestamp: '2026-12-11T00:01:00Z' },
+        },
+      ])
+      .run();
+    result.emitted.resourceCountIs('v1', 'ConfigMap', 1);
+    result.emitted.hasResourceMetadata('v1', 'ConfigMap', { name: 'database' });
+    result.blocked.resourceCountIs('v1', 'ConfigMap', 0);
+    expect(result.conditions).toEqual([]);
+    expect(result.isReady('database')).toBe(false);
+
+    const next = Simulator.synthesize(Deleting, options).withObserved([database]).run();
+    next.emitted.resourceCountIs('v1', 'ConfigMap', 0);
+    expect(next.conditions).toEqual([]);
+  });
+
   it('blocks resources with unresolved dependencies', () => {
     const result = Simulator.synthesize(VPCSubnetComposition).withObserved([]).run();
 

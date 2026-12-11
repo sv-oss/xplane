@@ -4,7 +4,13 @@ import {
   type RunFunctionRequest,
   type RunFunctionResponse,
 } from '@crossplane-org/function-sdk-typescript';
-import type { CompositionModule, CompositionResult } from '@xplane/core';
+import {
+  Composition,
+  type CompositionModule,
+  type CompositionResult,
+  Resource,
+  runComposition,
+} from '@xplane/core';
 import { describe, expect, it, vi } from 'vitest';
 import { CompositionHandler } from '../handler.js';
 import type { CompositionLoader } from '../loader/types.js';
@@ -81,6 +87,117 @@ describe('CompositionHandler', () => {
     emitXplaneStatus: false,
     usageStatusVisible: true,
   };
+
+  it('runs reverse-order teardown through successive SDK observations and removes incoming desired entries', async () => {
+    class Ordered extends Composition {
+      constructor() {
+        super();
+        const database = new Resource(this, 'database', { apiVersion: 'v1', kind: 'ConfigMap' });
+        const app = new Resource(this, 'app', { apiVersion: 'v1', kind: 'ConfigMap' });
+        app.node.addDependency(database);
+        new Resource(this, 'never-created', { apiVersion: 'v1', kind: 'ConfigMap' });
+      }
+    }
+    const handler = new CompositionHandler(
+      makeLoader({ run: (input) => runComposition(Ordered, input) }),
+    );
+    const document = (name: string, deleting = false) =>
+      fromObject({
+        apiVersion: 'v1',
+        kind: 'ConfigMap',
+        metadata: { name, ...(deleting ? { deletionTimestamp: '2026-12-11T00:01:00Z' } : {}) },
+        data: { value: 'retain' },
+      });
+    const xr = fromObject({
+      apiVersion: 'test.io/v1',
+      kind: 'TestXR',
+      metadata: { name: 'test-xr', deletionTimestamp: '2026-12-11T00:00:00Z' },
+      spec: {},
+    });
+    const incoming = {
+      database: document('database'),
+      app: document('app'),
+      'never-created': document('never-created'),
+      unrelated: document('unrelated'),
+    };
+    for (const terminating of [false, true]) {
+      const req = makeRequest({
+        observed: {
+          composite: xr,
+          resources: { database: document('database'), app: document('app', terminating) },
+        },
+        desired: { composite: undefined, resources: incoming },
+      });
+      const rsp = await handler.RunFunction(req, mockLogger());
+      expect(getResultMessage(rsp)).toBe('Deleting composition: retaining 1 resources');
+      expect(Object.keys(rsp.desired?.resources ?? {}).sort()).toEqual(['database', 'unrelated']);
+      expect(getResultSeverity(rsp)).not.toBe(1);
+      expect(req.desired?.resources.app).toBeDefined();
+    }
+    const databaseLast = await handler.RunFunction(
+      makeRequest({
+        observed: { composite: xr, resources: { database: document('database') } },
+        desired: { composite: undefined, resources: incoming },
+      }),
+    );
+    expect(Object.keys(databaseLast.desired?.resources ?? {})).toEqual(['unrelated']);
+
+    const complete = await handler.RunFunction(
+      makeRequest({
+        observed: { composite: xr, resources: {} },
+      }),
+    );
+    expect(complete.desired?.resources).toEqual({});
+    expect(getResultSeverity(complete)).not.toBe(1);
+  });
+
+  it('does not resurrect deletion candidates through blocked-resource preservation or iteration errors', async () => {
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: () => ({
+          ...emptyResult,
+          deletion: { removeResources: ['app'] },
+          blockedResources: [{ nodePath: 'app', apiVersion: 'v1', kind: 'ConfigMap' }],
+          diagnostics: [{ resource: 'app', reason: 'dependency', waitingOn: ['database'] }],
+          xrStatus: { message: 'creation status must not be written' },
+          emitXplaneStatus: true,
+        }),
+      }),
+    );
+    const rsp = await handler.RunFunction(
+      makeRequest({
+        context: { 'xplane.function.iteration': 20 },
+        observed: {
+          composite: undefined,
+          resources: { app: fromObject({ apiVersion: 'v1', kind: 'ConfigMap' }) },
+        },
+        desired: undefined,
+      }),
+    );
+    expect(rsp.desired?.resources).toEqual({});
+    expect(rsp.desired?.composite).toBeUndefined();
+    expect(getResultSeverity(rsp)).not.toBe(1);
+    expect(getResultMessage(rsp)).toContain('Deleting composition');
+  });
+
+  it('reports an invalid reconstructed deletion graph as fatal', async () => {
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: (input) => runComposition(class extends Composition {}, input),
+      }),
+    );
+    const rsp = await handler.RunFunction(
+      makeRequest({
+        observed: {
+          composite: fromObject({ metadata: { deletionTimestamp: '2026-12-11T00:00:00Z' } }),
+          resources: { missing: fromObject({ apiVersion: 'v1', kind: 'ConfigMap' }) },
+        },
+      }),
+      mockLogger(),
+    );
+    expect(getResultSeverity(rsp)).toBe(1);
+    expect(getResultMessage(rsp)).toContain('is not declared');
+  });
 
   it('returns a successful response for an empty composition', async () => {
     const handler = new CompositionHandler(makeLoader({ run: () => emptyResult }));

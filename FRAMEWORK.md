@@ -404,6 +404,68 @@ Semantics:
 
 ---
 
+### Automatic Reverse-Order Deletion
+
+On Crossplane 2.5+, enable the alpha `--enable-function-controlled-deletion` feature
+and configure the Crossplane Composition:
+
+```yaml
+spec:
+  mode: Pipeline
+  deletionPolicy: Pipeline
+  # Existing compositeTypeRef and pipeline configuration remain unchanged.
+```
+
+There is no xplane setting to enable. `spec.mode: Pipeline` selects function-based
+composition; the separate `spec.deletionPolicy: Pipeline` makes Crossplane invoke
+functions when the XR has a deletion timestamp. With `Background` (the default)
+or `Foreground`, Crossplane handles deletion without invoking xplane.
+
+xplane automatically reverses both implicit field dependencies and explicit
+`node.addDependency(...)` relationships. For `app -> database -> network`, it
+omits `app` from desired state first, retains `database` until `app` disappears
+from observed state, then deletes `database` before `network`. A resource with a
+deletion timestamp still counts as present. Independent branches advance
+concurrently, and resources that were never created are not created during
+teardown. Readiness and missing external lookup results do not gate deletion.
+Crossplane performs the actual deletes and removes the XR's finalizer only when
+the whole pipeline desires nothing and its controlled resources are gone.
+
+**Initial limitation: keep the resource graph stable throughout teardown.**
+xplane reconstructs the graph by running the composition constructor on every
+invocation; it does not persist dependency history. Keep declaring the same
+resource identities and relationships even after resources start disappearing.
+Do not conditionally remove declarations when the XR is deleting. Cycles,
+constructor failures, and observed application resources no longer declared
+produce explicit errors rather than an unordered fallback. Missing historical
+edges cannot always be detected. Pin both the CompositionRevision and the
+composition source/bundle immutably, and use explicit dependencies for
+relationships not captured by tracked assignments.
+
+Operational considerations:
+
+- xplane must know the graph of resources it orders. In multi-function pipelines,
+  place it after resource producers for keys it controls; later functions must
+  not re-add withheld resources. Dependencies among another function's resources
+  are not inferred. Unrecognized observed application resources stop teardown.
+- External resources loaded with `fromExistingByName` or `fromExistingByLabels`
+  are not deletion targets.
+- Existing framework-synthesized Usages are omitted during teardown, and new
+  ones are not synthesized. xplane allows their dependents to delete while
+  retaining protected dependencies until the Usage resources disappear.
+- Use a plain XR delete. `--cascade=foreground` makes Crossplane defer to
+  Kubernetes garbage collection and bypasses function-controlled ordering.
+- A nested XR needs its own recorded `Pipeline` policy for internal ordered
+  teardown (or `Foreground` to wait for unordered child deletion). Crossplane
+  chooses propagation so those child policies can run. LegacyCluster XRs do not
+  support these Composition deletion policies.
+- Provider finalizers or an unavailable function can stall deletion indefinitely.
+  Investigate XR events and resource finalizers; there is no timeout that
+  downgrades to unordered deletion. Manually removing finalizers is an explicit
+  operator escape hatch that can bypass cleanup and ordering guarantees.
+- Kubernetes resource disappearance is the completion signal. Cloud deletion
+  depends on provider finalizer behavior and delete/orphan management policies.
+
 ### Emitting Crossplane Usage Edges
 
 xplane can synthesize Crossplane v2 `Usage` / `ClusterUsage` resources for dependency edges it observes — both field-level reads (`a.spec.x = b.status.y`) and explicit `node.addDependency(...)` links. This lets Crossplane protect dependencies from being deleted while a dependent still references them, even when the composition spans namespaced and cluster-scoped resources.
