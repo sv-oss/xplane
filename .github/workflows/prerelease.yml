@@ -10,7 +10,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: prerelease-${{ github.event.pull_request.number }}
+  group: package-publishing-${{ github.repository }}
   cancel-in-progress: false
 
 env:

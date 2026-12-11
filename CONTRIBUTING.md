@@ -104,6 +104,44 @@ The workflow run summary lists the actual version and both OCI references.
 Removing the label stops future triggers; already-running jobs and published
 packages are not removed.
 
+### Prerelease Cleanup
+
+The [cleanup workflow](.github/workflows/cleanup-prereleases.yml) applies cleanup
+every Sunday at 04:00 UTC. Manual runs default to **dry run**; disable that input
+to apply cleanup immediately. Both jobs print their planned operations to the
+run summary, and applying runs also report each completed operation.
+
+Manual runs also accept an optional **retention-days** input:
+
+- **Blank:** use the scheduled policy below.
+- **Positive integer:** override the npm closed-PR tag retention and both OCI
+  age thresholds. Open OCI PRs still retain their newest 3 builds and PR alias.
+- **`0`:** force cleanup of all PR previews, including open PRs and their aliases,
+  without age or newest-build protections. npm removes PR dist-tags only;
+  published npm versions remain installable. Stable OCI images and shared
+  architecture manifests referenced by retained images remain protected.
+
+Use a dry run first before applying a zero-day cleanup. Negative, fractional,
+and invalid values are rejected before either job modifies a registry.
+
+- **npm:** remove matching `pr-<number>` dist-tags 7 days after PR closure.
+  Published versions remain installable; nothing is deprecated or unpublished.
+- **OCI, open PRs:** retain the newest 3 builds, all builds younger than 7 days,
+  and the build carrying the moving `pr-<number>` alias.
+- **OCI, closed PRs:** delete builds once both publication and PR closure are at
+  least 30 days old, including their PR alias.
+- **Safety:** only the exact publishing version format is eligible. Stable tags,
+  unrelated images, and architecture manifests referenced by retained images
+  are preserved. Exclusively owned child manifests are deleted only after their
+  parent indexes. Inventory failures abort the affected job before cleanup.
+
+OCI manifest inspection is skipped when no builds are eligible. Otherwise it
+uses bounded parallel requests, per-request timeouts, and progress logging.
+
+Cleanup always checks out the default branch, never PR code. Cleanup and both
+publishing workflows share a concurrency group so registry mutations cannot race.
+GitHub Actions may replace older pending runs within that group.
+
 
 ### Code Quality
 
