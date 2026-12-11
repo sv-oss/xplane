@@ -431,6 +431,26 @@ teardown. Readiness and missing external lookup results do not gate deletion.
 Crossplane performs the actual deletes and removes the XR's finalizer only when
 the whole pipeline desires nothing and its controlled resources are gone.
 
+When `emitXplaneStatus` is enabled, `status.xplane.emittedResources` continues
+updating during deletion. It lists all still-observed composed resources,
+including retained and terminating resources, and removes entries as resources
+disappear. Entries have `ready: false`, `blockedResources` is empty, and synthetic
+Usage visibility still follows `usageOptions.includeInXplaneStatus`. This status
+reporting does not re-add resources to desired state or publish constructor-derived
+XR status patches.
+
+During teardown, `status.xplane.deletingResources` contains identities
+(`apiVersion`, `kind`, `nodePath`, and optional `name`/`namespace`) of observed
+resources whose deletion xplane has requested or whose deletion timestamp is
+present. These remain a subset of `emittedResources`, which still lists all
+resources that exist. `status.xplane.deletedResources` retains identities after
+they disappear, until the XR itself disappears. History is restored from the
+observed XR status on each invocation, not function context. Never-created live
+desired resources are not treated as deleted. History begins with the first
+persisted teardown status; resources already gone before then cannot be recovered.
+Declare both new arrays in a restrictive XRD status schema, or preserve unknown
+fields under `status.xplane`, so Kubernetes does not prune this history.
+
 **Initial limitation: keep the resource graph stable throughout teardown.**
 xplane reconstructs the graph by running the composition constructor on every
 invocation; it does not persist dependency history. Keep declaring the same
