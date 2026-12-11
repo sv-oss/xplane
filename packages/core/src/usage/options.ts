@@ -92,3 +92,14 @@ export const SYNTHETIC_USAGE_VALUE = 'usage';
 
 /** Crossplane v2 API group/version used for emitted Usage / ClusterUsage docs. */
 export const USAGE_API_VERSION = 'protection.crossplane.io/v1beta1';
+
+/** Identify framework-synthesized protection resources by their annotation. */
+export function isSyntheticUsageDoc(doc: Record<string, unknown>): boolean {
+  const metadata = doc.metadata;
+  if (!metadata || typeof metadata !== 'object') return false;
+  const annotations = (metadata as Record<string, unknown>).annotations;
+  if (!annotations || typeof annotations !== 'object') return false;
+  return (
+    (annotations as Record<string, unknown>)[SYNTHETIC_ANNOTATION_KEY] === SYNTHETIC_USAGE_VALUE
+  );
+}

@@ -7,6 +7,7 @@ import {
   isExternal,
 } from '../core/resource.js';
 import type { EmittedResource, PipelineState } from '../pipeline/types.js';
+import { collectDependencyPairs } from '../tracking/dependency-graph.js';
 
 import { SYNTHETIC_ANNOTATION_KEY, SYNTHETIC_USAGE_VALUE, USAGE_API_VERSION } from './options.js';
 
@@ -105,47 +106,8 @@ function collectPairs(
   emitImplicitEdges: boolean,
   emitExplicitEdges: boolean,
 ): CollapsedPair[] {
-  // Merge: pair key → { paths, hasImplicit, hasExplicit }.
-  interface PairAccumulator {
-    byId: string;
-    ofId: string;
-    paths: Set<string>;
-    hasImplicit: boolean;
-    hasExplicit: boolean;
-  }
-  const acc = new Map<string, PairAccumulator>();
-
-  const getOrCreate = (byId: string, ofId: string): PairAccumulator | undefined => {
-    if (byId === ofId) return undefined;
-    const key = `${byId}\u0000${ofId}`;
-    let entry = acc.get(key);
-    if (!entry) {
-      entry = { byId, ofId, paths: new Set<string>(), hasImplicit: false, hasExplicit: false };
-      acc.set(key, entry);
-    }
-    return entry;
-  };
-
-  // Field-level (implicit) edges from the EdgeCollector. The collector models
-  // edges as `from = source (observed, of)` and `to = target (desired, by)`.
-  for (const edge of state.composition.collector.edges) {
-    const entry = getOrCreate(edge.to.id, edge.from.id);
-    if (!entry) continue;
-    entry.hasImplicit = true;
-    entry.paths.add(edge.fromPath);
-  }
-
-  // Construct-level (explicit) dependencies — node.addDependency.
-  for (const byId of state.graph.resourceIds) {
-    for (const ofId of state.graph.getDependencies(byId)) {
-      const entry = getOrCreate(byId, ofId);
-      if (!entry) continue;
-      entry.hasExplicit = true;
-    }
-  }
-
   const pairs: CollapsedPair[] = [];
-  for (const entry of acc.values()) {
+  for (const entry of collectDependencyPairs(state.graph, state.composition.collector.edges)) {
     const enabled =
       (entry.hasImplicit && emitImplicitEdges) || (entry.hasExplicit && emitExplicitEdges);
     if (!enabled) continue;

@@ -1,5 +1,45 @@
 import type { DependencyEdge, ResourceRef } from './types.js';
 
+interface DependencyPair {
+  byId: string;
+  ofId: string;
+  paths: Set<string>;
+  hasImplicit: boolean;
+  hasExplicit: boolean;
+}
+
+/** Normalize field reads and construct dependencies as dependent → dependency pairs. */
+export function collectDependencyPairs(
+  graph: DependencyGraph,
+  edges: ReadonlyArray<DependencyEdge>,
+): DependencyPair[] {
+  const pairs = new Map<string, DependencyPair>();
+  const getPair = (byId: string, ofId: string): DependencyPair | undefined => {
+    if (byId === ofId) return undefined;
+    const key = `${byId}\u0000${ofId}`;
+    let pair = pairs.get(key);
+    if (!pair) {
+      pair = { byId, ofId, paths: new Set(), hasImplicit: false, hasExplicit: false };
+      pairs.set(key, pair);
+    }
+    return pair;
+  };
+
+  for (const edge of edges) {
+    const pair = getPair(edge.to.id, edge.from.id);
+    if (!pair) continue;
+    pair.hasImplicit = true;
+    pair.paths.add(edge.fromPath);
+  }
+  for (const byId of graph.resourceIds) {
+    for (const ofId of graph.getDependencies(byId)) {
+      const pair = getPair(byId, ofId);
+      if (pair) pair.hasExplicit = true;
+    }
+  }
+  return [...pairs.values()];
+}
+
 /**
  * Tracks dependency relationships between resources as a directed acyclic graph.
  * Edges are added as resources reference each other's observed state.

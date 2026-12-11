@@ -1,7 +1,7 @@
 import type { Composition } from '../core/composition.js';
 import type { Resource } from '../core/resource.js';
 import { getResourceRef } from '../core/resource.js';
-
+import { deleteResources } from './delete.js';
 import { diagnose } from './diagnose.js';
 import { emit } from './emit.js';
 import { hydrate } from './hydrate.js';
@@ -34,7 +34,7 @@ export interface PipelineInput {
 }
 
 /**
- * Run the full rendering pipeline.
+ * Run the rendering pipeline, or reverse-dependency teardown for a deleting XR.
  *
  * Phases: hydrate → resolve → sequence → diagnose → emit
  */
@@ -53,6 +53,10 @@ export function runPipeline(input: PipelineInput): PipelineState {
     emitted: [],
     xrStatusPatches: {},
   };
+
+  if (input.composition.xr.metadata?.deletionTimestamp) {
+    return deleteResources(initialState);
+  }
 
   // Run phases sequentially — each transforms the state
   let state = initialState;

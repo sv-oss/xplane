@@ -1,3 +1,4 @@
+import type { DeletionResult } from '../contract.js';
 import type { Composition } from '../core/composition.js';
 import type { Resource } from '../core/resource.js';
 import type { ReadyCheck } from '../readiness/index.js';
@@ -6,6 +7,8 @@ import type { DependencyGraph } from '../tracking/index.js';
 // ─── Pipeline State ───────────────────────────────────────────────────────────
 
 export interface PipelineState {
+  /** Authoritative desired-state removals during XR teardown. */
+  deletion?: DeletionResult;
   /** The fully-constructed Composition instance. */
   composition: Composition;
   /** All resources in the composition tree (including external). */
