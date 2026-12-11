@@ -28,6 +28,7 @@ import type {
   CompositionInput,
   CompositionModule,
   CompositionResult,
+  DesiredResource,
 } from '@xplane/core';
 
 import type { CompositionLoader } from './loader/types.js';
@@ -38,6 +39,21 @@ const ITERATION_KEY = 'xplane.function.iteration';
 
 /** Maximum number of iterations before signalling fatal. */
 const MAX_ITERATIONS = 5;
+
+interface ResourceStatus {
+  apiVersion: string;
+  kind: string;
+  nodePath: string;
+  name?: string;
+  namespace?: string;
+}
+
+interface XplaneStatus {
+  emittedResources: Array<ResourceStatus & { ready: boolean }>;
+  blockedResources: Array<ResourceStatus & { waitingFor?: string[] }>;
+  deletingResources?: ResourceStatus[];
+  deletedResources?: ResourceStatus[];
+}
 
 /**
  * Crossplane FunctionHandler — thin I/O adapter between the SDK wire format
@@ -179,7 +195,9 @@ export class CompositionHandler implements FunctionHandler {
     if (result.deletion) {
       // The SDK setter deep-merges resources, which would resurrect omitted keys.
       rsp.desired = { composite: rsp.desired?.composite, resources: desired };
-      normal(rsp, `Deleting composition: retaining ${result.resources.length} resources`);
+      if (result.emitXplaneStatus) {
+        applyXrStatus(rsp, { xplane: buildXplaneStatus(result, [], observedSdk, input.xr) });
+      }
       return rsp;
     }
     setDesiredComposedResources(rsp, desired);
@@ -348,33 +366,16 @@ function buildXplaneStatus(
   result: CompositionResult,
   blockedResources: BlockedResource[],
   observedSdk: Record<string, SdkResource>,
-): {
-  emittedResources: Array<{
-    apiVersion: string;
-    kind: string;
-    nodePath: string;
-    name?: string;
-    namespace?: string;
-    ready: boolean;
-  }>;
-  blockedResources: Array<{
-    apiVersion: string;
-    kind: string;
-    nodePath: string;
-    name?: string;
-    namespace?: string;
-    waitingFor?: string[];
-  }>;
-} {
-  const emittedResources: Array<{
-    apiVersion: string;
-    kind: string;
-    nodePath: string;
-    name?: string;
-    namespace?: string;
-    ready: boolean;
-  }> = [];
-  for (const r of result.resources) {
+  xr: CompositionInput['xr'] = {},
+): XplaneStatus {
+  const emittedResources: XplaneStatus['emittedResources'] = [];
+  const resources: DesiredResource[] = result.deletion
+    ? Object.entries(observedSdk).flatMap(([nodePath, resource]) => {
+        const document = toObject(resource);
+        return document ? [{ nodePath, document, ready: false }] : [];
+      })
+    : result.resources;
+  for (const r of resources) {
     if (r.preserved) continue;
     if (!result.usageStatusVisible && isSyntheticUsageDoc(r.document)) continue;
     const doc = r.document;
@@ -404,7 +405,74 @@ function buildXplaneStatus(
     ...(b.waitingFor && b.waitingFor.length > 0 ? { waitingFor: b.waitingFor } : {}),
   }));
 
-  return { emittedResources, blockedResources: blocked };
+  if (!result.deletion) return { emittedResources, blockedResources: blocked };
+
+  const previous = readRecord(readRecord(xr.status)?.xplane);
+  const previousDeleting = readStatusResources(previous?.deletingResources);
+  const previousDeleted = readStatusResources(previous?.deletedResources);
+  // Only the teardown payload proves these emitted entries were actually observed.
+  const previousObserved =
+    previous?.deletingResources !== undefined || previous?.deletedResources !== undefined
+      ? readStatusResources(previous?.emittedResources)
+      : [];
+  const deletingPaths = new Set([
+    ...result.deletion.removeResources,
+    ...previousDeleting.map((r) => r.nodePath),
+  ]);
+  const deletingResources = emittedResources
+    .filter(
+      (r) =>
+        deletingPaths.has(r.nodePath) ||
+        Boolean(readObservedMetadata(observedSdk[r.nodePath])?.deletionTimestamp),
+    )
+    .map(({ ready: _ready, ...r }) => r);
+  const observedPaths = new Set(resources.map((r) => r.nodePath));
+  const deleted = new Map<string, ResourceStatus>();
+  for (const r of [...previousDeleted, ...previousObserved, ...previousDeleting]) {
+    if (observedPaths.has(r.nodePath)) continue;
+    if (
+      !result.usageStatusVisible &&
+      r.nodePath.startsWith('__usage/') &&
+      r.apiVersion.startsWith('protection.crossplane.io/') &&
+      ['Usage', 'ClusterUsage'].includes(r.kind)
+    )
+      continue;
+    deleted.set(r.nodePath, r);
+  }
+  return {
+    emittedResources,
+    blockedResources: blocked,
+    deletingResources,
+    deletedResources: [...deleted.values()].sort((a, b) => a.nodePath.localeCompare(b.nodePath)),
+  };
+}
+
+function readStatusResources(value: unknown): ResourceStatus[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value))
+    throw new Error('Invalid status.xplane deletion history: expected an array');
+  return value.map((entry) => {
+    const r = readRecord(entry);
+    const nodePath = pickString(r?.nodePath);
+    if (!r || typeof r.apiVersion !== 'string' || typeof r.kind !== 'string' || !nodePath) {
+      throw new Error('Invalid status.xplane deletion history resource');
+    }
+    const name = pickString(r.name);
+    const namespace = pickString(r.namespace);
+    return {
+      apiVersion: r.apiVersion,
+      kind: r.kind,
+      nodePath,
+      ...(name ? { name } : {}),
+      ...(namespace ? { namespace } : {}),
+    };
+  });
+}
+
+function readRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
 function readMetadata(doc: Record<string, unknown>): Record<string, unknown> | undefined {

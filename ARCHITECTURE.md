@@ -181,7 +181,15 @@ The plain-data `CompositionResult.deletion.removeResources` field carries
 authoritative logical-key removals to the function handler. The handler replaces
 the response's desired resource map during teardown rather than using the SDK's
 deep-merging setter, which would reintroduce removed keys. Creation-only
-preservation, status updates, readiness, and iteration diagnostics are skipped.
+preservation, constructor-derived status updates, readiness, and iteration
+diagnostics are skipped. Opt-in `status.xplane.emittedResources` reporting
+continues from all still-observed resources, including terminating ones, with
+`ready: false`; entries disappear as their resources do.
+`deletingResources` identifies the observed subset requested for deletion or
+already terminating. `deletedResources` accumulates identities absent from later
+observations, using previously persisted teardown status on the XR. Live desired
+entries are never used as evidence that a resource existed. This history is
+observability only: it neither changes the dependency graph nor recreates resources.
 Existing synthetic Usages drain alongside their dependents while their protected
 resources remain retained.
 
