@@ -74,6 +74,34 @@ pnpm typecheck      # Run TypeScript type checking
 pnpm clean          # Remove all dist/ and build artifacts
 ```
 
+## PR Prereleases
+
+Maintainers can add the **`publish-prerelease`** label to a same-repository pull
+request to publish all public npm packages and the Crossplane OCI package. Adding
+the label, pushing more commits while it remains, or reopening a labeled PR
+triggers the [PR Prerelease workflow](.github/workflows/prerelease.yml). Fork PRs
+are not eligible; do not use `pull_request_target` to publish untrusted PR code.
+
+Each run uses `<base-version>-pr.<PR-number>.<run-id>.<run-attempt>` (for example,
+`1.14.1-pr.42.123456.1`), so commits and reruns get distinct versions. npm packages
+use the `pr-<PR-number>` dist-tag; OCI packages use the matching `v<version>` tag.
+Neither npm nor OCI `latest` is changed. No release commits, Git tags, changelogs,
+or GitHub releases are created.
+
+```bash
+# Install the most recently published npm prerelease for PR #42
+pnpm add @xplane/core@pr-42
+
+# Install an exact version for reproducibility
+pnpm add @xplane/core@1.14.1-pr.42.123456.1
+```
+
+For a Crossplane `Function`, set `spec.package` to
+`ghcr.io/sv-oss/function-xplane:v1.14.1-pr.42.123456.1`. The workflow run summary
+lists the actual version and OCI reference. Removing the label stops future
+triggers; already-running jobs and published packages are not removed.
+
+
 ### Code Quality
 
 - **Linting**: [Biome](https://biomejs.dev/) (formatting + linting)

@@ -3,13 +3,26 @@ set -euo pipefail
 
 # Build and push a multiplatform (arm64 + amd64) Crossplane xpkg.
 #
-# Usage: ./build-xpkg.sh [--no-push] [TAG]
-#   TAG defaults to "latest"
+# Usage: ./build-xpkg.sh [--no-push] [--no-latest] [TAG]
+#   TAG defaults to "v<package version>"; --no-latest skips the latest alias.
 
 PUSH=true
-if [[ "${1:-}" == "--no-push" ]]; then
-  PUSH=false
+PUSH_LATEST=true
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --no-push) PUSH=false ;;
+    --no-latest) PUSH_LATEST=false ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
   shift
+done
+
+if [[ $# -gt 1 ]]; then
+  echo "Usage: $0 [--no-push] [--no-latest] [TAG]" >&2
+  exit 1
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,10 +65,12 @@ if [[ "${PUSH}" == "true" ]]; then
   echo "==> Pushing multiplatform xpkg: ${REGISTRY}:${TAG}"
   crossplane --verbose xpkg push --package-files "${XPKG_FILES}" "${REGISTRY}:${TAG}"
 
-  echo "==> Pushing multiplatform xpkg: ${REGISTRY}:latest"
-  crossplane --verbose xpkg push --package-files "${XPKG_FILES}" "${REGISTRY}:latest"
+  if [[ "${PUSH_LATEST}" == "true" ]]; then
+    echo "==> Pushing multiplatform xpkg: ${REGISTRY}:latest"
+    crossplane --verbose xpkg push --package-files "${XPKG_FILES}" "${REGISTRY}:latest"
+  fi
 
-  echo "==> Done: ${REGISTRY}:${TAG} and ${REGISTRY}:latest"
+  echo "==> Done: ${REGISTRY}:${TAG}"
 else
   echo "==> Built packages (push skipped):"
   ls -lh "${TMPDIR}"/*.xpkg
