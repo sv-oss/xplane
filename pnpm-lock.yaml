@@ -172,6 +172,12 @@ importers:
       log-update:
         specifier: ^8.0.0
         version: 8.0.0
+      slice-ansi:
+        specifier: ^9.0.1
+        version: 9.0.1
+      string-width:
+        specifier: ^8.3.0
+        version: 8.3.0
     devDependencies:
       '@types/node':
         specifier: ^26.6.12
@@ -179,6 +185,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: 5.1.2
         version: 5.1.2(msw@3.0.10(@types/node@26.6.12)(graphql@16.14.0)(supports-color@7.2.0)(typescript@6.0.3)(vite@8.0.13(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.0.13(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))(vitest@5.1.2)
+      '@xterm/headless':
+        specifier: ^6.0.0
+        version: 6.0.0
       tsdown:
         specifier: ^0.23.10
         version: 0.23.10(typescript@6.0.3)
@@ -1551,6 +1560,9 @@ packages:
 
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
+
+  '@xterm/headless@6.0.0':
+    resolution: {integrity: sha512-5Yj1QINYCyzrZtf8OFIHi47iQtI+0qYFPHmouEfG8dHNxbZ9Tb9YGSuLcsEwj9Z+OL75GJqPyJbyoFer80a2Hw==}
 
   '@yarnpkg/lockfile@1.1.0':
     resolution: {integrity: sha512-GpSwvyXOcOOlV70vbnzjj4fW5xW/FdUF6nQEt1ENy7m4ZCczi1+/buVUPAqmGfqznsORNFzUMjctTIp8a9tuCQ==}
@@ -4532,6 +4544,8 @@ snapshots:
       vite: 8.0.13(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1)
 
   '@vitest/spy@5.1.2': {}
+
+  '@xterm/headless@6.0.0': {}
 
   '@yarnpkg/lockfile@1.1.0': {}
 

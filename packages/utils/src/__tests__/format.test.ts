@@ -47,6 +47,14 @@ describe('formatHeader', () => {
     expect(out).not.toMatch(/\(/); // no namespace section
   });
 
+  it('prioritizes deletion over stale readiness', () => {
+    const out = strip(
+      formatHeader(snap({ deleting: true, ready: true, readyReason: 'Available' }), ref),
+    );
+    expect(out).toContain('Deleting');
+    expect(out).not.toMatch(/Ready|Available/);
+  });
+
   it('shows "?" age when creationTimestamp is missing', () => {
     expect(strip(formatHeader(snap({}), ref))).toMatch(/age=\?/);
   });

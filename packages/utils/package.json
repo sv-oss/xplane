@@ -39,11 +39,14 @@
     "@kubernetes/client-node": "^2.0.2",
     "chalk": "^6.0.1",
     "citty": "0.2.2",
-    "log-update": "^8.0.0"
+    "log-update": "^8.0.0",
+    "slice-ansi": "^9.0.1",
+    "string-width": "^8.3.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "5.1.2",
+    "@xterm/headless": "^6.0.0",
     "tsdown": "^0.23.10",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
