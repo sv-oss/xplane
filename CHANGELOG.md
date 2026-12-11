@@ -1,3 +1,14 @@
+## 1.15.0 (2026-12-11)
+
+### 🚀 Features
+
+- publish and clean up PR prereleases ([#48](https://github.com/sv-oss/xplane/pull/48))
+
+### ❤️ Thank You
+
+- Copilot @Copilot
+- Matteo Sessa
+
 ## 1.14.1 (2026-12-09)
 
 ### 🩹 Fixes
