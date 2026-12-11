@@ -108,6 +108,16 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: pnpm publish:xpkg --no-latest "v${VERSION}"
 
+      - name: Tag XPKG with PR alias
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          IMAGE: ghcr.io/sv-oss/function-xplane
+        run: |
+          docker buildx imagetools create \
+            --tag "${IMAGE}:pr-${PR_NUMBER}" \
+            "${IMAGE}:v${VERSION}"
+
       - name: Summarize prerelease
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -118,4 +128,5 @@ jobs:
             echo "- npm version: \`${VERSION}\` (tag: \`pr-${PR_NUMBER}\`)"
             echo "- Install: \`npm install @xplane/core@pr-${PR_NUMBER}\`"
             echo "- OCI: \`ghcr.io/sv-oss/function-xplane:v${VERSION}\`"
+            echo "- OCI PR alias: \`ghcr.io/sv-oss/function-xplane:pr-${PR_NUMBER}\`"
           } >> "$GITHUB_STEP_SUMMARY"

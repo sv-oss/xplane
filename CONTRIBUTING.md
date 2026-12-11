@@ -84,7 +84,8 @@ are not eligible; do not use `pull_request_target` to publish untrusted PR code.
 
 Each run uses `<base-version>-pr.<PR-number>.<run-id>.<run-attempt>` (for example,
 `1.14.1-pr.42.123456.1`), so commits and reruns get distinct versions. npm packages
-use the `pr-<PR-number>` dist-tag; OCI packages use the matching `v<version>` tag.
+use the `pr-<PR-number>` dist-tag; OCI packages use the matching `v<version>` tag
+and a moving `pr-<PR-number>` alias pointing to the most recently published build.
 Neither npm nor OCI `latest` is changed. No release commits, Git tags, changelogs,
 or GitHub releases are created.
 
@@ -97,9 +98,11 @@ pnpm add @xplane/core@1.14.1-pr.42.123456.1
 ```
 
 For a Crossplane `Function`, set `spec.package` to
-`ghcr.io/sv-oss/function-xplane:v1.14.1-pr.42.123456.1`. The workflow run summary
-lists the actual version and OCI reference. Removing the label stops future
-triggers; already-running jobs and published packages are not removed.
+`ghcr.io/sv-oss/function-xplane:pr-42` for the most recently published PR build, or
+`ghcr.io/sv-oss/function-xplane:v1.14.1-pr.42.123456.1` for an exact version.
+The workflow run summary lists the actual version and both OCI references.
+Removing the label stops future triggers; already-running jobs and published
+packages are not removed.
 
 
 ### Code Quality
