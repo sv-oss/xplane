@@ -64,7 +64,7 @@ xplane is inspired by:
 - **Watcher**: list/watch an XR via `@kubernetes/client-node`, building a unified `XrSnapshot` (ready state, emitted/blocked composed resources from `status.xplane`, sync/throttle conditions, Kubernetes Events)
 - **Renderers**: auto-selecting TTY (live-updating tree + event tail via `log-update`) or CI (append-only with heartbeats, delta lines, and periodic unready/blocked snapshots) output
 - CLI subcommands:
-  - `npx @xplane/utils watch <resource>/<name> [-n <ns>]` — block until the XR becomes Ready, surfacing blocked resources, sync errors, and warning events
+  - `npx @xplane/utils watch <resource>/<name> [-n <ns>]` — block until the XR becomes Ready, or until an observed deletion completes, surfacing blocked resources, sync errors, and warning events
   - `npx @xplane/utils get-status <resource>/<name> [-n <ns>] [-o dot|json]` — print the XR's `.status` as dot-notation lines or JSON (excludes `status.xplane` and `status.conditions` by default; opt-in via `--include-xplane` / `--include-conditions`)
 
 The watcher requires `Ready=True` before it reports readiness.
@@ -76,6 +76,36 @@ This can prevent early exits when Crossplane replays a stale condition, as descr
 To enable this guard, set `this.emitXplaneStatus = true` in the composition and declare `status.xplane` in the XRD schema.
 Without that payload, the watcher uses the `Ready` condition and its generation, so it cannot detect stale conditions within the same generation.
 The watcher also cannot detect a stale `Ready=True` when every reported resource appears ready.
+
+When `metadata.deletionTimestamp` is set, both renderers show **Deleting** and the
+remaining resources instead of readiness progress. With `emitXplaneStatus` enabled,
+the list includes all still-observed resources, including terminating resources,
+and shrinks as they disappear. Without `status.xplane`, the display falls back to
+the XR's resource references. Zero remaining resources does not complete the watch:
+the CLI waits until the XR itself disappears, prints **Deleted**, and exits
+successfully. An initially missing XR remains an error. Stale `Ready=True`
+conditions cannot complete a deletion watch. `awaitReady` and `watchUntilReady`
+retain their readiness-only semantics and reject with `XrDeletedError` when an
+observed deletion completes before readiness.
+
+During teardown, `status.xplane.deletingResources` is the subset of observed
+resources whose deletion has been requested or started, while `deletedResources`
+retains resource identities after disappearance. The CLI merges these lists by
+construct path, labels active deletes, and strikes through deleted resources
+(with an explicit `(deleted)` label for terminals or logs without styling).
+History survives CLI reconnects because it is stored on the XR until the XR is
+deleted. It starts with the first persisted teardown status, so earlier deletions
+cannot be reconstructed. Restrictive XRD schemas must allow both new arrays.
+
+The terminal tree sorts resources consistently by construct path (or name and
+type for resource references), so changes in observation order do not reshuffle
+the display. Structural groups disappear once all their descendant resources
+are deleted, including nested groups; mixed groups retain their struck-through
+deleted entries. This only filters the display, not the XR's deletion history.
+Remaining rows compact immediately as groups disappear, without leaving blank gaps.
+Large trees are clipped at the bottom with an overflow indicator
+to preserve the header; resize the terminal to show more. Lines are truncated
+using terminal-column widths, including wide Unicode characters.
 
 ## Architecture
 

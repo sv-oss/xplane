@@ -1,5 +1,5 @@
 import type { KubernetesObject } from '@kubernetes/client-node';
-import type { ResourceRef, XplaneStatus, XrSnapshot } from './types.js';
+import type { ResourceIdentity, ResourceRef, XplaneStatus, XrSnapshot } from './types.js';
 
 interface Condition {
   type?: string;
@@ -43,11 +43,13 @@ export function buildSnapshot(object: KubernetesObject): XrSnapshot {
   const synced = conditions.find((c) => c.type === 'Synced');
   const xplane = parseXplane(status);
   const generation = object.metadata?.generation;
+  const deleting = Boolean(object.metadata?.deletionTimestamp);
 
   const snapshot: XrSnapshot = {
     object,
     // Crossplane can replay Ready=True while applying the current xplane status.
     ready:
+      !deleting &&
       ready?.status === 'True' &&
       (ready.observedGeneration === undefined ||
         generation === undefined ||
@@ -56,6 +58,7 @@ export function buildSnapshot(object: KubernetesObject): XrSnapshot {
         (xplane.blockedResources.length === 0 && xplane.emittedResources.every((r) => r.ready))),
     resourceRefs: parseResourceRefs(status),
   };
+  if (deleting) snapshot.deleting = true;
   if (ready?.reason !== undefined) snapshot.readyReason = ready.reason;
   if (ready?.message !== undefined) snapshot.readyMessage = ready.message;
   if (responsive?.status === 'False' && responsive.reason === 'WatchCircuitOpen') {
@@ -131,5 +134,33 @@ function parseXplane(status: Record<string, unknown> | undefined): XplaneStatus 
       blocked.push(entry);
     }
   }
-  return { emittedResources: emitted, blockedResources: blocked };
+  return {
+    emittedResources: emitted,
+    blockedResources: blocked,
+    ...(Array.isArray(x.deletingResources)
+      ? { deletingResources: parseResourceIdentities(x.deletingResources) }
+      : {}),
+    ...(Array.isArray(x.deletedResources)
+      ? { deletedResources: parseResourceIdentities(x.deletedResources) }
+      : {}),
+  };
+}
+
+function parseResourceIdentities(entries: unknown[]): ResourceIdentity[] {
+  return entries.flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const nodePath = asString(entry.nodePath);
+    if (!nodePath) return [];
+    const name = asString(entry.name);
+    const namespace = asString(entry.namespace);
+    return [
+      {
+        apiVersion: asString(entry.apiVersion) ?? '',
+        kind: asString(entry.kind) ?? '',
+        nodePath,
+        ...(name ? { name } : {}),
+        ...(namespace ? { namespace } : {}),
+      },
+    ];
+  });
 }

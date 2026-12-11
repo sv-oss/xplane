@@ -15,7 +15,7 @@ export interface CreateXrWatcherOptions {
 }
 
 export interface XrWatcher extends AsyncIterable<XrEvent> {
-  /** Resolves with the first ready snapshot. Rejects on fatal XR error or end-before-ready. */
+  /** Resolves with the first ready snapshot. Rejects on deletion, fatal XR error or end-before-ready. */
   readonly ready: Promise<XrSnapshot>;
   /** Resolves when the watcher's background tasks have all settled. */
   readonly done: Promise<void>;
@@ -23,10 +23,16 @@ export interface XrWatcher extends AsyncIterable<XrEvent> {
   stop(): void;
 }
 
+/** Readiness cannot be reached because the observed deletion completed. */
+export class XrDeletedError extends Error {
+  override name = 'XrDeletedError';
+}
+
 /**
  * Subscribe to live updates of a single XR. Emits a `snapshot` on every observed
  * change, a one-shot `ready` when the XR first satisfies snapshot readiness,
- * and (unless disabled) `k8s-event` items for Kubernetes Events targeting the XR.
+ * a terminal `deleted` when observed deletion completes, and (unless disabled)
+ * `k8s-event` items for Kubernetes Events targeting the XR.
  *
  * The watcher uses list-then-watch with auto-reconnect — no polling.
  */
@@ -40,6 +46,7 @@ export function createXrWatcher(opts: CreateXrWatcherOptions): XrWatcher {
   }
 
   let readyEmitted = false;
+  let deleting = false;
   let uid: string | undefined;
   let eventsStarted = false;
   let eventsTask: Promise<void> = Promise.resolve();
@@ -63,8 +70,18 @@ export function createXrWatcher(opts: CreateXrWatcherOptions): XrWatcher {
   // Avoid unhandled rejection if nobody awaits `ready`.
   ready.catch(() => undefined);
 
+  const completeDeletion = () => {
+    queue.push({ type: 'deleted' });
+    rejectReady(new XrDeletedError(`XR ${opts.ref.kind}/${opts.ref.name} was deleted`));
+    controller.abort();
+  };
+
   const handleXrEvent = (phase: string, obj: KubernetesObject) => {
     if (phase === 'DELETED') {
+      if (deleting || obj.metadata?.deletionTimestamp) {
+        completeDeletion();
+        return;
+      }
       const err = new Error(`XR ${opts.ref.kind}/${opts.ref.name} was deleted`);
       queue.push({ type: 'error', error: err });
       rejectReady(err);
@@ -73,6 +90,7 @@ export function createXrWatcher(opts: CreateXrWatcherOptions): XrWatcher {
     }
     if (phase === 'BOOKMARK' || phase === 'ERROR') return;
     const snapshot = buildSnapshot(obj);
+    deleting ||= snapshot.deleting === true;
     queue.push({ type: 'snapshot', snapshot });
     if (snapshot.syncError) {
       const err = new Error(
@@ -106,6 +124,10 @@ export function createXrWatcher(opts: CreateXrWatcherOptions): XrWatcher {
     signal: controller.signal,
     list: async () => {
       const result = await listXrCollection(opts.kubeConfig, opts.ref);
+      if (deleting && result.items.length === 0) {
+        completeDeletion();
+        return result;
+      }
       if (!firstListSeenItem) {
         if (result.items.length > 0) {
           firstListSeenItem = true;

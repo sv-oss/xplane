@@ -1,5 +1,9 @@
+import { PassThrough } from 'node:stream';
 import type { KubeConfig, KubernetesObject } from '@kubernetes/client-node';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { runWatchCommand } from '../cli/watch.js';
+import { listXrCollection } from '../client/lists.js';
+import type { ListResult } from '../client/watch.js';
 
 interface CapturedCall {
   path: string;
@@ -7,10 +11,16 @@ interface CapturedCall {
   signal: AbortSignal;
   onEvent: (phase: string, obj: KubernetesObject) => void;
   onError?: (err: Error) => void;
+  list: () => Promise<ListResult>;
 }
 
 const calls: CapturedCall[] = [];
 const callResolvers: Array<() => void> = [];
+
+vi.mock('../client/lists.js', () => ({
+  listXrCollection: vi.fn(),
+  listXrEvents: vi.fn(),
+}));
 
 vi.mock('../client/watch.js', () => ({
   listAndWatch: vi.fn(
@@ -22,6 +32,7 @@ vi.mock('../client/watch.js', () => ({
         signal: AbortSignal;
         onEvent: (phase: string, obj: KubernetesObject) => void;
         onError?: (err: Error) => void;
+        list: () => Promise<ListResult>;
       },
     ) =>
       new Promise<void>((resolve) => {
@@ -29,6 +40,7 @@ vi.mock('../client/watch.js', () => ({
           path: opts.path,
           signal: opts.signal,
           onEvent: opts.onEvent,
+          list: opts.list,
         };
         if (opts.fieldSelector !== undefined) captured.fieldSelector = opts.fieldSelector;
         if (opts.onError !== undefined) captured.onError = opts.onError;
@@ -43,7 +55,7 @@ vi.mock('../client/watch.js', () => ({
   ),
 }));
 
-const { createXrWatcher } = await import('../watcher/xr-watcher.js');
+const { createXrWatcher, XrDeletedError } = await import('../watcher/xr-watcher.js');
 const { awaitReady } = await import('../watcher/await-ready.js');
 
 import type { XrEvent, XrRef } from '../watcher/types.js';
@@ -67,6 +79,7 @@ function makeXr(opts: {
   xplane?: unknown;
   generation?: number;
   observedGeneration?: number;
+  deleting?: boolean;
 }): KubernetesObject {
   return {
     apiVersion: 'platform.example.com/v1alpha1',
@@ -77,6 +90,7 @@ function makeXr(opts: {
       uid: opts.uid ?? 'uid-1',
       resourceVersion: '10',
       generation: opts.generation,
+      ...(opts.deleting ? { deletionTimestamp: new Date() } : {}),
     },
     status: {
       conditions: opts.ready
@@ -97,6 +111,7 @@ function makeXr(opts: {
 beforeEach(() => {
   calls.length = 0;
   callResolvers.length = 0;
+  vi.mocked(listXrCollection).mockReset();
 });
 
 describe('createXrWatcher', () => {
@@ -311,6 +326,131 @@ describe('createXrWatcher', () => {
     await collect;
     const errEvt = events.find((e) => e.type === 'error');
     expect(errEvt?.type).toBe('error');
+  });
+
+  it.each([
+    'DELETED',
+    'relist',
+  ])('completes observed deletion on %s without becoming ready', async (completion) => {
+    const w = createXrWatcher({
+      kubeConfig: {} as KubeConfig,
+      ref: namespacedRef,
+      disableEvents: true,
+    });
+    const events: XrEvent[] = [];
+    const collect = (async () => {
+      for await (const event of w) events.push(event);
+    })();
+    const rejected = expect(awaitReady(w)).rejects.toBeInstanceOf(XrDeletedError);
+    const object = makeXr({
+      ready: true,
+      deleting: true,
+      xplane: { emittedResources: [], blockedResources: [] },
+    });
+    vi.mocked(listXrCollection).mockResolvedValueOnce({
+      items: [object],
+      resourceVersion: '10',
+    });
+    await calls[0]?.list();
+    calls[0]?.onEvent('ADDED', object);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events.map((event) => event.type)).toEqual(['snapshot']);
+    expect(events[0]).toMatchObject({ snapshot: { deleting: true, ready: false } });
+    expect(calls[0]?.signal.aborted).toBe(false);
+
+    if (completion === 'DELETED') {
+      calls[0]?.onEvent('DELETED', makeXr({}));
+    } else {
+      vi.mocked(listXrCollection).mockResolvedValueOnce({ items: [], resourceVersion: '11' });
+      await calls[0]?.list();
+    }
+    await rejected;
+    await w.done;
+    await collect;
+    expect(events.map((event) => event.type)).toEqual(['snapshot', 'deleted', 'end']);
+    expect(calls[0]?.signal.aborted).toBe(true);
+  });
+
+  it('recognizes deletion from the final watch event even without a prior snapshot', async () => {
+    const w = createXrWatcher({
+      kubeConfig: {} as KubeConfig,
+      ref: namespacedRef,
+      disableEvents: true,
+    });
+    const rejected = expect(w.ready).rejects.toBeInstanceOf(XrDeletedError);
+    calls[0]?.onEvent('DELETED', makeXr({ deleting: true }));
+    await rejected;
+    await w.done;
+    const events: XrEvent[] = [];
+    for await (const event of w) events.push(event);
+    expect(events.map((event) => event.type)).toEqual(['deleted', 'end']);
+  });
+
+  it('keeps an initially missing XR as an error rather than successful deletion', async () => {
+    const w = createXrWatcher({ kubeConfig: {} as KubeConfig, ref: namespacedRef });
+    vi.mocked(listXrCollection).mockResolvedValueOnce({ items: [], resourceVersion: '10' });
+    await calls[0]?.list();
+    await expect(w.ready).rejects.toThrow('not found');
+    await w.done;
+    const events: XrEvent[] = [];
+    for await (const event of w) events.push(event);
+    expect(events.map((event) => event.type)).toEqual(['error', 'end']);
+  });
+
+  it('streams a live-to-deleting transition through the CLI and exits successfully only after disappearance', async () => {
+    const out = new PassThrough();
+    const chunks: string[] = [];
+    out.setEncoding('utf8');
+    out.on('data', (chunk: string) => chunks.push(chunk));
+    const result = runWatchCommand(
+      {
+        target: 'xprojects/foo',
+        namespace: 'default',
+        mode: 'ci',
+        heartbeat: '0',
+        noColor: true,
+        disableEvents: true,
+      },
+      {
+        loadKubeConfig: () => ({}) as KubeConfig,
+        resolveResource: async () => namespacedRef,
+        out,
+      },
+    );
+    const completed = vi.fn();
+    void result.then(completed);
+    await new Promise((resolve) => setImmediate(resolve));
+    calls[0]?.onEvent('ADDED', makeXr({}));
+    calls[0]?.onEvent(
+      'MODIFIED',
+      makeXr({
+        ready: true,
+        deleting: true,
+        xplane: {
+          emittedResources: [{ nodePath: 'Network/VPC', ready: true }],
+          blockedResources: [],
+        },
+      }),
+    );
+    calls[0]?.onEvent(
+      'MODIFIED',
+      makeXr({
+        ready: true,
+        deleting: true,
+        xplane: { emittedResources: [], blockedResources: [] },
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(completed).not.toHaveBeenCalled();
+    expect(chunks.join('')).toContain('0 resources remaining');
+    calls[0]?.onEvent('DELETED', makeXr({ deleting: true }));
+    expect(await result).toEqual({ code: 0 });
+    const text = chunks.join('');
+    expect(text).toContain('Deleting');
+    expect(text).toContain('Network/VPC');
+    expect(text).toContain('XProject/foo Deleted');
+    expect(text).not.toMatch(/is Ready|error:/);
+    out.end();
   });
 
   it('forwards errors raised by listAndWatch', async () => {
