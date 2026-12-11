@@ -1,0 +1,132 @@
+name: PR Prerelease
+
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+  id-token: write
+  packages: write
+
+concurrency:
+  group: package-publishing-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  DO_NOT_TRACK: 1
+
+jobs:
+  prerelease:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'publish-prerelease') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'publish-prerelease')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: 'package.json'
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Set prerelease version
+        id: version
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          BASE_VERSION=$(jq -r .version packages/function/package.json)
+          VERSION="${BASE_VERSION%%-*}-pr.${PR_NUMBER}.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+          export VERSION
+          pnpm exec node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { ReleaseClient } from 'nx/release';
+          const { release } = JSON.parse(readFileSync('nx.json', 'utf8'));
+          // The version API requires granular git settings, unlike the stable release command.
+          delete release.git;
+          const client = new ReleaseClient(release, true);
+          await client.releaseVersion({
+            specifier: process.env.VERSION,
+            gitCommit: false,
+            gitTag: false,
+            gitPush: false,
+            stageChanges: false,
+          });
+          NODE
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Setup Crossplane
+        uses: ./.github/actions/setup-crossplane
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish npm prerelease
+        env:
+          NPM_CONFIG_PROVENANCE: "true"
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: pnpm exec nx release publish --tag "pr-${PR_NUMBER}"
+
+      - name: Build and push XPKG prerelease
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: pnpm publish:xpkg --no-latest "v${VERSION}"
+
+      - name: Tag XPKG with PR alias
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          IMAGE: ghcr.io/sv-oss/function-xplane
+        run: |
+          docker buildx imagetools create \
+            --tag "${IMAGE}:pr-${PR_NUMBER}" \
+            "${IMAGE}:v${VERSION}"
+
+      - name: Summarize prerelease
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          {
+            echo "## Published PR prerelease"
+            echo "- npm version: \`${VERSION}\` (tag: \`pr-${PR_NUMBER}\`)"
+            echo "- Install: \`npm install @xplane/core@pr-${PR_NUMBER}\`"
+            echo "- OCI: \`ghcr.io/sv-oss/function-xplane:v${VERSION}\`"
+            echo "- OCI PR alias: \`ghcr.io/sv-oss/function-xplane:pr-${PR_NUMBER}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

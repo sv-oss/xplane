@@ -1,0 +1,94 @@
+name: Cleanup Prereleases
+
+on:
+  schedule:
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Preview cleanup without modifying either registry
+        type: boolean
+        default: true
+      retention-days:
+        description: 'Override retention days (blank uses defaults; 0 removes all PR previews, including open PRs)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: package-publishing-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run || false }}
+  RETENTION_DAYS: ${{ inputs.retention-days }}
+  GH_TOKEN: ${{ github.token }}
+  GITHUB_REPOSITORY: ${{ github.repository }}
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: 'package.json'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Install npm with OIDC dist-tag support
+        run: npm install --global npm@11.21.0
+
+      - name: Clean npm prereleases
+        env:
+          CLEANUP_REGISTRY: npm
+        run: node .github/scripts/cleanup-prereleases.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+
+  oci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: write
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: 'package.json'
+          package-manager-cache: false
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ github.token }}
+
+      - name: Clean OCI prereleases
+        env:
+          CLEANUP_REGISTRY: oci
+        run: node .github/scripts/cleanup-prereleases.mjs | tee -a "$GITHUB_STEP_SUMMARY"

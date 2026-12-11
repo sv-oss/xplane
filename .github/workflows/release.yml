@@ -11,6 +11,10 @@ permissions:
   id-token: write
   packages: write
 
+concurrency:
+  group: package-publishing-${{ github.repository }}
+  cancel-in-progress: false
+
 env:
   DO_NOT_TRACK: 1
 
