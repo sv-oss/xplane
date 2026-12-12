@@ -43,9 +43,9 @@
   },
   "devDependencies": {
     "@types/node": "^25.9.5",
-    "@vitest/coverage-v8": "4.1.6",
-    "tsdown": "^0.22.14",
+    "@vitest/coverage-v8": "4.1.12",
+    "tsdown": "^0.23.0",
     "typescript": "6.0.3",
-    "vitest": "4.1.6"
+    "vitest": "4.1.12"
   }
 }
