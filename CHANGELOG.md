@@ -1,3 +1,17 @@
+## 1.15.1 (2026-12-12)
+
+### 🩹 Fixes
+
+- **deps:** update npm dependencies ([#50](https://github.com/sv-oss/xplane/pull/50))
+
+### 🏡 Chore
+
+- **deps:** update github actions ([#49](https://github.com/sv-oss/xplane/pull/49))
+
+### ❤️ Thank You
+
+- Matteo Sessa @msessa
+
 ## 1.15.0 (2026-12-11)
 
 ### 🚀 Features
