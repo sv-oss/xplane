@@ -1,4 +1,4 @@
-import type { BlockedResource, EmittedResource, XrSnapshot } from './types.js';
+import type { BlockedResource, EmittedResource, ResourceIdentity, XrSnapshot } from './types.js';
 
 /**
  * A node in the construct-derived resource tree.
@@ -20,6 +20,10 @@ export interface TreeNode {
   ready: boolean;
   /** True when this exact path appears in `blockedResources`. */
   blocked: boolean;
+  /** Observed resource whose deletion has been requested or started. */
+  deleting?: boolean;
+  /** Resource retained in deletion history after disappearing. */
+  deleted?: boolean;
   /** Unresolved dependencies copied from the blocked entry. */
   waitingFor?: string[];
   /** API version of the leaf resource (if any). */
@@ -52,7 +56,14 @@ export interface ResourceTree {
 /** Build a `ResourceTree` from a snapshot, preferring `status.xplane` when present. */
 export function buildTree(snapshot: XrSnapshot): ResourceTree {
   if (snapshot.xplane) {
-    return fromXplane(snapshot.xplane.emittedResources, snapshot.xplane.blockedResources);
+    return fromXplane(
+      snapshot.deleting
+        ? snapshot.xplane.emittedResources.map((r) => ({ ...r, ready: false }))
+        : snapshot.xplane.emittedResources,
+      snapshot.deleting ? [] : snapshot.xplane.blockedResources,
+      snapshot.deleting ? snapshot.xplane.deletingResources : undefined,
+      snapshot.deleting ? snapshot.xplane.deletedResources : undefined,
+    );
   }
   if (snapshot.resourceRefs.length > 0) {
     return fromResourceRefs(snapshot.resourceRefs);
@@ -60,7 +71,12 @@ export function buildTree(snapshot: XrSnapshot): ResourceTree {
   return { roots: [], stats: { total: 0, ready: 0, blocked: 0 }, source: 'empty' };
 }
 
-function fromXplane(emitted: EmittedResource[], blocked: BlockedResource[]): ResourceTree {
+function fromXplane(
+  emitted: EmittedResource[],
+  blocked: BlockedResource[],
+  deleting: ResourceIdentity[] = [],
+  deleted: ResourceIdentity[] = [],
+): ResourceTree {
   const byPath = new Map<string, TreeNode>();
   const ownEntry = new Set<string>();
   const roots: TreeNode[] = [];
@@ -100,40 +116,70 @@ function fromXplane(emitted: EmittedResource[], blocked: BlockedResource[]): Res
     if (!node.namespace && b.namespace) node.namespace = b.namespace;
     ownEntry.add(b.nodePath);
   }
+  const observed = new Set(emitted.map((r) => r.nodePath));
+  for (const r of deleting) {
+    if (observed.has(r.nodePath)) ensureNode(r.nodePath).deleting = true;
+  }
+  for (const r of deleted) {
+    if (observed.has(r.nodePath)) continue;
+    const node = ensureNode(r.nodePath);
+    node.apiVersion = r.apiVersion;
+    node.kind = r.kind;
+    if (r.name) node.name = r.name;
+    if (r.namespace) node.namespace = r.namespace;
+    node.deleted = true;
+    ownEntry.add(r.nodePath);
+  }
 
-  // Container nodes (synthesised parents with no resource of their own) aggregate
-  // readiness from their descendants: ready iff every descendant is ready and
-  // none are blocked.
-  const aggregate = (node: TreeNode): void => {
-    for (const child of node.children) aggregate(child);
-    if (!ownEntry.has(node.path) && node.children.length > 0) {
+  const isDeletedSubtree = (node: TreeNode): boolean =>
+    node.deleted === true && node.children.every(isDeletedSubtree);
+
+  // Synthetic parents aggregate readiness and hide fully deleted subtrees.
+  const aggregate = (node: TreeNode): boolean => {
+    node.children = node.children.filter(aggregate);
+    if (!ownEntry.has(node.path)) {
+      if (node.children.every(isDeletedSubtree)) return false;
       node.ready = node.children.every((c) => c.ready);
       node.blocked = node.children.some((c) => c.blocked);
     }
+    return true;
   };
-  for (const root of roots) aggregate(root);
+  const visibleRoots = roots.filter(aggregate);
+  sortNodes(visibleRoots);
 
   const readyCount = emitted.reduce((n, r) => n + (r.ready ? 1 : 0), 0);
   return {
-    roots,
+    roots: visibleRoots,
     stats: { total: emitted.length, ready: readyCount, blocked: blocked.length },
     source: 'xplane',
   };
 }
 
 function fromResourceRefs(refs: XrSnapshot['resourceRefs']): ResourceTree {
-  const roots = refs.map<TreeNode>((r) => ({
-    label: r.name,
-    path: r.name,
-    ready: false,
-    blocked: false,
-    apiVersion: r.apiVersion,
-    kind: r.kind,
-    children: [],
-  }));
+  const roots = refs
+    .toSorted(
+      (a, b) =>
+        a.name.localeCompare(b.name) ||
+        a.kind.localeCompare(b.kind) ||
+        a.apiVersion.localeCompare(b.apiVersion),
+    )
+    .map<TreeNode>((r) => ({
+      label: r.name,
+      path: r.name,
+      ready: false,
+      blocked: false,
+      apiVersion: r.apiVersion,
+      kind: r.kind,
+      children: [],
+    }));
   return {
     roots,
     stats: { total: refs.length, ready: 0, blocked: 0 },
     source: 'resourceRefs',
   };
+}
+
+function sortNodes(nodes: TreeNode[]): void {
+  nodes.sort((a, b) => a.path.localeCompare(b.path));
+  for (const node of nodes) sortNodes(node.children);
 }

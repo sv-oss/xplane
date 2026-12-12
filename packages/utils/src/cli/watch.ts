@@ -4,7 +4,7 @@ import { type RendererMode, runRenderer } from '../render/index.js';
 import { awaitReady } from '../watcher/await-ready.js';
 import { parseTarget } from '../watcher/target.js';
 import type { XrRef } from '../watcher/types.js';
-import { createXrWatcher, type XrWatcher } from '../watcher/xr-watcher.js';
+import { createXrWatcher, XrDeletedError, type XrWatcher } from '../watcher/xr-watcher.js';
 import { resolveResource } from './discovery.js';
 import { parseDuration } from './duration.js';
 
@@ -43,7 +43,7 @@ export interface WatchCommandDeps {
   /** Override awaitReady (for tests). */
   awaitReady?: typeof awaitReady;
   /** Destination stream for the renderer. */
-  out?: NodeJS.WriteStream;
+  out?: NodeJS.WritableStream;
   /** Signal that aborts both the watcher and renderer. */
   signal?: AbortSignal;
 }
@@ -125,9 +125,10 @@ export async function runWatchCommand(
     watcher.stop();
     await renderPromise;
     return { code: 0 };
-  } catch (_err) {
+  } catch (err) {
     watcher.stop();
     await renderPromise.catch(() => undefined);
+    if (err instanceof XrDeletedError) return { code: 0 };
     // The renderer already surfaced the error inline — omit it here to avoid duplication.
     return { code: 1 };
   }
