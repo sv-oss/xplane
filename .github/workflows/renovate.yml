@@ -3,7 +3,25 @@ name: Renovate
 on:
   schedule:
     - cron: "0 4 * * 1"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      manager:
+        description: Dependency manager
+        type: choice
+        default: all
+        options:
+          - all
+          - github-actions
+          - npm
+      update_type:
+        description: Update type
+        type: choice
+        default: all
+        options:
+          - all
+          - major
+          - minor
+          - patch
 
 permissions:
   contents: write
@@ -27,10 +45,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Configure manual filters
+        id: filters
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MANAGER: ${{ inputs.manager }}
+          UPDATE_TYPE: ${{ inputs.update_type }}
+        run: |
+          case "$MANAGER" in all|github-actions|npm) ;; *) echo "::error::Invalid manager"; exit 1 ;; esac
+          case "$UPDATE_TYPE" in all|major|minor|patch) ;; *) echo "::error::Invalid update type"; exit 1 ;; esac
+          config=$(jq -cn --arg manager "$MANAGER" --arg update "$UPDATE_TYPE" '
+            {}
+            + (if $manager != "all" then {enabledManagers: [$manager]} else {} end)
+            + (if $update != "all" then {
+                packageRules: [{matchUpdateTypes: ["!" + $update], enabled: false}]
+              } else {} end)
+            + (if $update == "minor" or $update == "patch" then {separateMinorPatch: true} else {} end)
+            + (if $manager != "all" or $update != "all" then {pruneStaleBranches: false} else {} end)
+          ')
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+
       - name: Self-hosted Renovate
         uses: renovatebot/github-action@v46.3.15
         env:
           RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_CONFIG: ${{ steps.filters.outputs.config }}
         with:
           configurationFile: renovate.json
           token: ${{ steps.get_workflow_token.outputs.token }}
