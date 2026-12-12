@@ -39,6 +39,7 @@ jobs:
           private-key: ${{ secrets.CICD_APP_PRIVKEY }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
+          permission-issues: write
           permission-pull-requests: write
           permission-workflows: write
 
@@ -55,7 +56,7 @@ jobs:
           case "$MANAGER" in all|github-actions|npm) ;; *) echo "::error::Invalid manager"; exit 1 ;; esac
           case "$UPDATE_TYPE" in all|major|minor|patch) ;; *) echo "::error::Invalid update type"; exit 1 ;; esac
           config=$(jq -cn --arg manager "$MANAGER" --arg update "$UPDATE_TYPE" '
-            {}
+            {prHourlyLimit: 0}
             + (if $manager != "all" then {enabledManagers: [$manager]} else {} end)
             + (if $update != "all" then {
                 packageRules: [{matchUpdateTypes: ["!" + $update], enabled: false}]
