@@ -33,6 +33,7 @@ xplane is inspired by:
 - **Ready Detection**: Built-in helpers to detect when resources reach ready conditions
 - **Auto-Ready**: Automatic ready detection for resources with standard Kubernetes status conditions
 - **Usage Edges**: Optionally synthesize Crossplane v2 `Usage` / `ClusterUsage` resources for dependency edges so Crossplane protects dependencies from deletion while dependents still reference them. Explicit `node.addDependency(...)` edges are emitted by default; enable `usageOptions.emitImplicitEdges` to also cover field-level reads
+- **[Reverse-order deletion](FRAMEWORK.md#automatic-reverse-order-deletion)**: Automatically tear down stable resource graphs dependent-first when Crossplane 2.5+ invokes the function using `spec.deletionPolicy: Pipeline`
 - **`runComposition()`**: Single entry point bridging composition classes to plain-data `CompositionResult`
 
 ### Developer Tools (`@xplane/devtools`)

@@ -6,6 +6,7 @@ export {
 } from './emit.js';
 export {
   type CompositionOptions,
+  isSyntheticUsageDoc,
   type ResolvedCompositionOptions,
   resolveCompositionOptions,
   SYNTHETIC_ANNOTATION_KEY,

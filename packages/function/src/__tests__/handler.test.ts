@@ -4,7 +4,13 @@ import {
   type RunFunctionRequest,
   type RunFunctionResponse,
 } from '@crossplane-org/function-sdk-typescript';
-import type { CompositionModule, CompositionResult } from '@xplane/core';
+import {
+  Composition,
+  type CompositionModule,
+  type CompositionResult,
+  Resource,
+  runComposition,
+} from '@xplane/core';
 import { describe, expect, it, vi } from 'vitest';
 import { CompositionHandler } from '../handler.js';
 import type { CompositionLoader } from '../loader/types.js';
@@ -81,6 +87,397 @@ describe('CompositionHandler', () => {
     emitXplaneStatus: false,
     usageStatusVisible: true,
   };
+
+  it.each([
+    false,
+    true,
+  ])('runs reverse-order teardown through successive SDK observations (emitXplaneStatus=%s)', async (emitXplaneStatus) => {
+    class Ordered extends Composition {
+      constructor() {
+        super();
+        this.emitXplaneStatus = emitXplaneStatus;
+        const database = new Resource(this, 'database', { apiVersion: 'v1', kind: 'ConfigMap' });
+        const app = new Resource(this, 'app', { apiVersion: 'v1', kind: 'ConfigMap' });
+        app.node.addDependency(database);
+        new Resource(this, 'never-created', { apiVersion: 'v1', kind: 'ConfigMap' });
+      }
+    }
+    const handler = new CompositionHandler(
+      makeLoader({ run: (input) => runComposition(Ordered, input) }),
+    );
+    const document = (name: string, deleting = false) =>
+      fromObject({
+        apiVersion: 'v1',
+        kind: 'ConfigMap',
+        metadata: {
+          name: `actual-${name}`,
+          namespace: 'team-a',
+          ...(deleting ? { deletionTimestamp: '2026-12-11T00:01:00Z' } : {}),
+        },
+        data: { value: 'retain' },
+      });
+    let xr = fromObject({
+      apiVersion: 'test.io/v1',
+      kind: 'TestXR',
+      metadata: { name: 'test-xr', deletionTimestamp: '2026-12-11T00:00:00Z' },
+      spec: {},
+    });
+    const identity = (nodePath: string) => ({
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      nodePath,
+      name: `actual-${nodePath}`,
+      namespace: 'team-a',
+    });
+    const incoming = {
+      database: document('database'),
+      app: document('app'),
+      'never-created': document('never-created'),
+      unrelated: document('unrelated'),
+    };
+    for (const terminating of [false, true]) {
+      const req = makeRequest({
+        observed: {
+          composite: xr,
+          resources: { database: document('database'), app: document('app', terminating) },
+        },
+        desired: { composite: undefined, resources: incoming },
+      });
+      const rsp = await handler.RunFunction(req, mockLogger());
+      expect(Object.keys(rsp.desired?.resources ?? {}).sort()).toEqual(['database', 'unrelated']);
+      expect(getResultSeverity(rsp)).not.toBe(1);
+      expect(req.desired?.resources.app).toBeDefined();
+      expect(rsp.desired?.composite?.resource?.status).toEqual(
+        emitXplaneStatus
+          ? {
+              xplane: {
+                emittedResources: [
+                  {
+                    apiVersion: 'v1',
+                    kind: 'ConfigMap',
+                    nodePath: 'database',
+                    name: 'actual-database',
+                    namespace: 'team-a',
+                    ready: false,
+                  },
+                  {
+                    apiVersion: 'v1',
+                    kind: 'ConfigMap',
+                    nodePath: 'app',
+                    name: 'actual-app',
+                    namespace: 'team-a',
+                    ready: false,
+                  },
+                ],
+                blockedResources: [],
+                deletingResources: [identity('app')],
+                deletedResources: [],
+              },
+            }
+          : undefined,
+      );
+      if (emitXplaneStatus) {
+        xr = fromObject({ ...xr.resource, status: rsp.desired?.composite?.resource?.status });
+      }
+    }
+    const databaseLast = await handler.RunFunction(
+      makeRequest({
+        observed: { composite: xr, resources: { database: document('database') } },
+        desired: { composite: undefined, resources: incoming },
+      }),
+    );
+    expect(Object.keys(databaseLast.desired?.resources ?? {})).toEqual(['unrelated']);
+    expect(databaseLast.desired?.composite?.resource?.status).toEqual(
+      emitXplaneStatus
+        ? {
+            xplane: {
+              emittedResources: [
+                {
+                  apiVersion: 'v1',
+                  kind: 'ConfigMap',
+                  nodePath: 'database',
+                  name: 'actual-database',
+                  namespace: 'team-a',
+                  ready: false,
+                },
+              ],
+              blockedResources: [],
+              deletingResources: [identity('database')],
+              deletedResources: [identity('app')],
+            },
+          }
+        : undefined,
+    );
+    if (emitXplaneStatus) {
+      xr = fromObject({
+        ...xr.resource,
+        status: databaseLast.desired?.composite?.resource?.status,
+      });
+    }
+
+    const complete = await handler.RunFunction(
+      makeRequest({
+        observed: { composite: xr, resources: {} },
+      }),
+    );
+    expect(complete.desired?.resources).toEqual({});
+    expect(getResultSeverity(complete)).not.toBe(1);
+    expect(complete.desired?.composite?.resource?.status).toEqual(
+      emitXplaneStatus
+        ? {
+            xplane: {
+              emittedResources: [],
+              blockedResources: [],
+              deletingResources: [],
+              deletedResources: [identity('app'), identity('database')],
+            },
+          }
+        : undefined,
+    );
+  });
+
+  it('does not resurrect deletion candidates through blocked-resource preservation or iteration errors', async () => {
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: () => ({
+          ...emptyResult,
+          deletion: { removeResources: ['app'] },
+          blockedResources: [{ nodePath: 'app', apiVersion: 'v1', kind: 'ConfigMap' }],
+          diagnostics: [{ resource: 'app', reason: 'dependency', waitingOn: ['database'] }],
+          xrStatus: { message: 'creation status must not be written' },
+          emitXplaneStatus: true,
+        }),
+      }),
+    );
+    const rsp = await handler.RunFunction(
+      makeRequest({
+        context: { 'xplane.function.iteration': 20 },
+        observed: {
+          composite: undefined,
+          resources: { app: fromObject({ apiVersion: 'v1', kind: 'ConfigMap' }) },
+        },
+        desired: undefined,
+      }),
+    );
+    expect(rsp.desired?.resources).toEqual({});
+    expect(rsp.desired?.composite?.resource?.status).toEqual({
+      xplane: {
+        emittedResources: [{ apiVersion: 'v1', kind: 'ConfigMap', nodePath: 'app', ready: false }],
+        blockedResources: [],
+        deletingResources: [{ apiVersion: 'v1', kind: 'ConfigMap', nodePath: 'app' }],
+        deletedResources: [],
+      },
+    });
+    expect(rsp.desired?.composite?.ready).not.toBe(2);
+    expect(getResultSeverity(rsp)).not.toBe(1);
+    expect(rsp.results).toEqual([]);
+  });
+
+  it.each([
+    false,
+    true,
+  ])('respects Usage status visibility during teardown and skips empty observations (visible=%s)', async (usageStatusVisible) => {
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: () => ({
+          ...emptyResult,
+          deletion: { removeResources: ['__usage/app-database'] },
+          emitXplaneStatus: true,
+          usageStatusVisible,
+        }),
+      }),
+    );
+    const rsp = await handler.RunFunction(
+      makeRequest({
+        observed: {
+          composite: undefined,
+          resources: {
+            '__usage/app-database': fromObject({
+              apiVersion: 'protection.crossplane.io/v1beta1',
+              kind: 'ClusterUsage',
+              metadata: {
+                name: 'app-uses-database',
+                deletionTimestamp: '2026-12-11T00:01:00Z',
+                annotations: { 'xplane.crossplane.io/synthetic': 'usage' },
+              },
+            }),
+            empty: { ...fromObject({}), resource: undefined },
+          },
+        },
+      }),
+    );
+    expect(rsp.desired?.resources).toEqual({});
+    expect(rsp.desired?.composite?.resource?.status).toEqual({
+      xplane: {
+        emittedResources: usageStatusVisible
+          ? [
+              {
+                apiVersion: 'protection.crossplane.io/v1beta1',
+                kind: 'ClusterUsage',
+                nodePath: '__usage/app-database',
+                name: 'app-uses-database',
+                ready: false,
+              },
+            ]
+          : [],
+        blockedResources: [],
+        deletingResources: usageStatusVisible
+          ? [
+              {
+                apiVersion: 'protection.crossplane.io/v1beta1',
+                kind: 'ClusterUsage',
+                nodePath: '__usage/app-database',
+                name: 'app-uses-database',
+              },
+            ]
+          : [],
+        deletedResources: [],
+      },
+    });
+  });
+
+  it('does not classify unobserved live desired resources as deleted', async () => {
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: () => ({
+          ...emptyResult,
+          emitXplaneStatus: true,
+          deletion: { removeResources: ['never-created'] },
+        }),
+      }),
+    );
+    const rsp = await handler.RunFunction(
+      makeRequest({
+        observed: {
+          composite: fromObject({
+            status: {
+              xplane: {
+                emittedResources: [
+                  { apiVersion: 'v1', kind: 'ConfigMap', nodePath: 'never-created', ready: false },
+                ],
+                blockedResources: [],
+              },
+            },
+          }),
+          resources: {},
+        },
+      }),
+    );
+    expect(rsp.desired?.composite?.resource?.status).toEqual({
+      xplane: {
+        emittedResources: [],
+        blockedResources: [],
+        deletingResources: [],
+        deletedResources: [],
+      },
+    });
+  });
+
+  it.each([
+    false,
+    true,
+  ])('retains deletion history across retries and respects synthetic Usage visibility (visible=%s)', async (usageStatusVisible) => {
+    const resource = (nodePath: string) => ({
+      apiVersion: nodePath === '__usage/old' ? 'protection.crossplane.io/v1beta1' : 'v1',
+      kind: nodePath === '__usage/old' ? 'ClusterUsage' : 'ConfigMap',
+      nodePath,
+    });
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: () => ({
+          ...emptyResult,
+          emitXplaneStatus: true,
+          usageStatusVisible,
+          deletion: { removeResources: [] },
+        }),
+      }),
+    );
+    const rsp = await handler.RunFunction(
+      makeRequest({
+        observed: {
+          composite: fromObject({
+            status: {
+              xplane: {
+                emittedResources: [resource('reappeared'), resource('gone')],
+                deletingResources: [resource('in-progress'), resource('gone')],
+                deletedResources: [
+                  resource('gone'),
+                  resource('__usage/old'),
+                  resource('__usage/user-config'),
+                  resource('reappeared'),
+                ],
+              },
+            },
+          }),
+          resources: {
+            reappeared: fromObject({ apiVersion: 'v1', kind: 'ConfigMap' }),
+            'in-progress': fromObject({ apiVersion: 'v1', kind: 'ConfigMap' }),
+            terminating: fromObject({
+              apiVersion: 'v1',
+              kind: 'ConfigMap',
+              metadata: { deletionTimestamp: '2026-12-11T00:01:00Z' },
+            }),
+          },
+        },
+      }),
+    );
+    const status = rsp.desired?.composite?.resource?.status;
+    expect(status).toMatchObject({
+      xplane: {
+        deletingResources: [resource('in-progress'), resource('terminating')],
+        deletedResources: usageStatusVisible
+          ? [resource('__usage/old'), resource('__usage/user-config'), resource('gone')]
+          : [resource('__usage/user-config'), resource('gone')],
+      },
+    });
+    expect(getResultSeverity(rsp)).not.toBe(1);
+  });
+
+  it.each([
+    null,
+    [null],
+    [{ apiVersion: 42, kind: 'A', nodePath: 'a' }],
+    [{ apiVersion: 'v1', kind: 42, nodePath: 'a' }],
+    [{ apiVersion: 'v1', kind: 'A' }],
+  ])('surfaces malformed deletion history instead of silently discarding it: %j', async (deletingResources) => {
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: () => ({ ...emptyResult, emitXplaneStatus: true, deletion: { removeResources: [] } }),
+      }),
+    );
+    const logger = mockLogger();
+    const rsp = await handler.RunFunction(
+      makeRequest({
+        observed: {
+          composite: fromObject({ status: { xplane: { deletingResources } } }),
+          resources: {},
+        },
+      }),
+      logger,
+    );
+    expect(getResultSeverity(rsp)).toBe(1);
+    expect(getResultMessage(rsp)).toContain('Invalid status.xplane deletion history');
+    expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('reports an invalid reconstructed deletion graph as fatal', async () => {
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: (input) => runComposition(class extends Composition {}, input),
+      }),
+    );
+    const rsp = await handler.RunFunction(
+      makeRequest({
+        observed: {
+          composite: fromObject({ metadata: { deletionTimestamp: '2026-12-11T00:00:00Z' } }),
+          resources: { missing: fromObject({ apiVersion: 'v1', kind: 'ConfigMap' }) },
+        },
+      }),
+      mockLogger(),
+    );
+    expect(getResultSeverity(rsp)).toBe(1);
+    expect(getResultMessage(rsp)).toContain('is not declared');
+  });
 
   it('returns a successful response for an empty composition', async () => {
     const handler = new CompositionHandler(makeLoader({ run: () => emptyResult }));
