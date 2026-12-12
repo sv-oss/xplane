@@ -80,8 +80,11 @@ Create `src/vpcwithsubnet.ts`:
 
 ```ts
 import { Composition } from '@xplane/core';
-import { Subnet, VPC  } from './generated/ec2.aws.m.upbound.io.v1beta1';
-import type { VpcWithSubnetSpec, VpcWithSubnetStatus } from './generated/network.example.io.v1alpha1'
+import { Subnet, VPC } from './generated/ec2.aws.m.upbound.io.v1beta1';
+import type {
+  VpcWithSubnetSpec,
+  VpcWithSubnetStatus,
+} from './generated/network.example.io.v1alpha1';
 
 export class VpcWithSubnet extends Composition<VpcWithSubnetSpec, VpcWithSubnetStatus> {
   constructor() {
@@ -124,12 +127,14 @@ export class VpcWithSubnet extends Composition<VpcWithSubnetSpec, VpcWithSubnetS
 ```
 
 **Key concepts:**
+
 - Generated classes like `VPC` and `Subnet` provide typed `spec` and `status` — no need to specify `apiVersion`/`kind`
 - `this.xr` — read the composite resource (XR) claim data
 - `vpc.status.atProvider.id` — reading another resource's status creates a **dependency edge**
 - Resources with unresolved dependencies are automatically held back until their dependencies are observed
 
 > **Without codegen:** You can always use the untyped `Resource` class directly:
+>
 > ```ts
 > import { Resource } from '@xplane/core';
 > new Resource(this, 'vpc', { apiVersion: 'ec2.aws.upbound.io/v1beta1', kind: 'VPC', spec: { ... } });
@@ -206,9 +211,7 @@ describe('VpcWithSubnet', () => {
 
   describe('sequencing', () => {
     it('subnet is blocked without VPC observed state', () => {
-      const result = Simulator.synthesize(VpcWithSubnet, { xr })
-        .withObserved([])
-        .run();
+      const result = Simulator.synthesize(VpcWithSubnet, { xr }).withObserved([]).run();
 
       result.emitted.resourceCountIs('ec2.aws.m.upbound.io/v1beta1', 'VPC', 1);
       result.blocked.resourceCountIs('ec2.aws.m.upbound.io/v1beta1', 'Subnet', 1);
@@ -335,7 +338,12 @@ class BucketComposition extends Composition {
 Without generated types, you can use `Resource.fromExistingByName()` directly:
 
 ```ts
-const project = Resource.fromExistingByName(this, 'gcp.upbound.io/v1beta1', 'Project', 'shared-project');
+const project = Resource.fromExistingByName(
+  this,
+  'gcp.upbound.io/v1beta1',
+  'Project',
+  'shared-project',
+);
 ```
 
 This uses Crossplane's **Required Resources** mechanism — the runtime tells Crossplane to fetch the resource, and on subsequent reconcile loops the data becomes available.
@@ -343,7 +351,10 @@ This uses Crossplane's **Required Resources** mechanism — the runtime tells Cr
 When you don't know the name, select by labels instead. The selector must match at most one resource:
 
 ```ts
-const config = Resource.fromExistingByLabels(this, 'v1', 'ConfigMap', { env: 'prod', project: 'acme' });
+const config = Resource.fromExistingByLabels(this, 'v1', 'ConfigMap', {
+  env: 'prod',
+  project: 'acme',
+});
 // or, with generated types:
 const byLabel = Project.fromExistingByLabels(this, { env: 'prod' });
 ```

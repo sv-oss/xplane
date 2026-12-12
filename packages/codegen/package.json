@@ -32,20 +32,20 @@
     "clean": "rm -rf dist .turbo"
   },
   "dependencies": {
-    "@apidevtools/json-schema-ref-parser": "^15.5.2",
+    "@apidevtools/json-schema-ref-parser": "^16.1.1",
     "citty": "0.2.2",
-    "tar": "^7.5.22",
+    "tar": "^8.1.7",
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@types/node": "^25.9.5",
+    "@types/node": "^26.6.12",
     "@types/tar": "^7.0.87",
     "@xplane/core": "workspace:*",
     "@xplane/oci": "workspace:*",
     "constructs": "^10.8.1",
-    "msw": "^2.15.0",
-    "tsdown": "^0.23.0",
+    "msw": "^3.0.10",
+    "tsdown": "^0.23.10",
     "typescript": "6.0.3",
-    "vitest": "4.1.12"
+    "vitest": "5.1.2"
   }
 }

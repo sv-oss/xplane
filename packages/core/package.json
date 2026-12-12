@@ -29,12 +29,12 @@
     "clean": "rm -rf dist .turbo"
   },
   "devDependencies": {
-    "@types/node": "^24.13.3",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "constructs": "^10.8.1",
-    "tsdown": "^0.23.0",
+    "tsdown": "^0.23.10",
     "typescript": "6.0.3",
-    "vitest": "4.1.12"
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
     "constructs": "^10.0.0"

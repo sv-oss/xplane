@@ -36,7 +36,7 @@ function makeTarball(files: Record<string, string>): Buffer {
     fs.writeFileSync(abs, content);
   }
   const tarPath = path.join(tmp, 'out.tar');
-  tar.c({ file: tarPath, cwd: tmp, sync: true }, Object.keys(files));
+  tar.createSync({ file: tarPath, cwd: tmp }, Object.keys(files));
   const raw = fs.readFileSync(tarPath);
   fs.rmSync(tmp, { recursive: true, force: true });
   return zlib.gzipSync(raw);

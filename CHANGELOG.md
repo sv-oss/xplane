@@ -316,11 +316,11 @@
 
 ### 🚀 Features
 
-- ⚠️  refactor ([#25](https://github.com/sv-oss/xplane/pull/25))
+- ⚠️ refactor ([#25](https://github.com/sv-oss/xplane/pull/25))
 
 ### ⚠️  Breaking Changes
 
-- refactor  ([#25](https://github.com/sv-oss/xplane/pull/25))
+- refactor ([#25](https://github.com/sv-oss/xplane/pull/25))
 
 ### ❤️ Thank You
 

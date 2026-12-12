@@ -72,7 +72,7 @@ export class CompositionHandler implements FunctionHandler {
   }
 
   private async _run(req: RunFunctionRequest, logger?: Logger): Promise<RunFunctionResponse> {
-    let rsp = to(req);
+    const rsp = to(req);
 
     // Track iteration count via context key
     const [iterationCtxValue] = getContextKey(req, ITERATION_KEY);
@@ -123,7 +123,7 @@ export class CompositionHandler implements FunctionHandler {
           { refKey: ext.refKey, matchLabels: ext.matchLabels, namespace: ext.namespace },
           'Requiring external resource by labels',
         );
-        rsp = requireResource(rsp, ext.refKey, {
+        requireResource(rsp, ext.refKey, {
           apiVersion: ext.apiVersion,
           kind: ext.kind,
           matchLabels: { labels: ext.matchLabels },
@@ -134,7 +134,7 @@ export class CompositionHandler implements FunctionHandler {
           { refKey: ext.refKey, matchName: ext.name, namespace: ext.namespace },
           'Requiring external resource by name',
         );
-        rsp = requireResource(rsp, ext.refKey, {
+        requireResource(rsp, ext.refKey, {
           apiVersion: ext.apiVersion,
           kind: ext.kind,
           matchName: ext.name,
