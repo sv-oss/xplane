@@ -56,18 +56,21 @@ RunFunctionResponse ◀──map─────  CompositionResult  ◀───
 ```
 
 **`CompositionInput`** — plain Records:
+
 - `xr` — observed XR (spec, status, metadata)
 - `pipelineContext` — Crossplane function context keys
 - `observedComposed` — observed composed resources keyed by name
 - `observedRequired` — observed existing/required resources keyed by refKey
 
 **`CompositionResult`** — plain serializable data:
+
 - `resources` — desired resources with documents, names, readiness
 - `externalResources` — requests to fetch cluster resources
 - `xrStatus` — desired XR status patches
 - `diagnostics` — structured reports for blocked resources
 
 **`CompositionModule`** — the shape of what a bundle exports:
+
 ```ts
 interface CompositionModule {
   run(input: CompositionInput): CompositionResult;
@@ -127,6 +130,7 @@ compositionStorage.run(ctx, () => new UserComposition());
 The `Composition` constructor reads from ALS — no statics, no globalThis. Works naturally with bundled copies and VM sandboxes.
 
 Context contains:
+
 - `xr` — the observed XR data
 - `pipelineContext` — Crossplane function pipeline context
 - `requiredResources` — observed external resources
@@ -137,21 +141,23 @@ Context contains:
 
 A resource is a single proxy with "desired-first, fallback-to-observed" semantics:
 
-| Action | Path in desired? | Behavior |
-|--------|-----------------|----------|
-| **Read** | Yes | Returns the desired value (concrete, no edge) |
-| **Read** | No | Returns ReadProxy from observed (creates edge if used) |
-| **Write** | — | Always writes to desired |
+| Action    | Path in desired? | Behavior                                               |
+| --------- | ---------------- | ------------------------------------------------------ |
+| **Read**  | Yes              | Returns the desired value (concrete, no edge)          |
+| **Read**  | No               | Returns ReadProxy from observed (creates edge if used) |
+| **Write** | —                | Always writes to desired                               |
 
 Constructor props become the initial desired document. Any K8s object shape is supported — no assumptions about spec/status.
 
 Reserved framework properties (not proxied):
+
 - `node` — from Construct (tree traversal, explicit dependencies)
 - `resource` — framework config namespace (autoReady, ready checks)
 
 ### XR Proxy (`core/composition.ts`)
 
 `this.xr` uses the same desired-first semantics:
+
 - Reading `this.xr.spec.region` → falls through to observed
 - Writing `this.xr.status.vpcId = vpc.status.atProvider.id` → writes to desired, creates edge
 
@@ -172,6 +178,7 @@ hydrate → resolve → sequence → diagnose → emit
 ### Readiness (`readiness/`)
 
 After the pipeline, each emitted resource is evaluated for readiness:
+
 - **Auto-ready** (default): checks observed status for a `True` condition with type `Ready` or `Synced`
 - **Custom checks**: user-defined functions `(observed) => boolean`
 - Readiness is reported per-resource in the `CompositionResult`
@@ -184,7 +191,7 @@ The single entry point bridging a Composition class to plain-data output:
 function runComposition<TSpec, TStatus, TContext extends object>(
   CompositionClass: new () => Composition<TSpec, TStatus, TContext>,
   input: CompositionInput,
-): CompositionResult
+): CompositionResult;
 ```
 
 Handles: context setup → ALS instantiation → pipeline execution → readiness evaluation → result serialization.
@@ -307,6 +314,7 @@ const subnet = new Subnet(this, 'subnet', {
 Reading `vpc.status.atProvider.id` creates a dependency edge: `subnet → vpc`.
 
 On each Crossplane reconcile iteration:
+
 1. VPC is emitted immediately (no dependencies)
 2. Subnet is **blocked** — `Pending` marker at `spec.forProvider.vpcId`
 3. Next iteration: Crossplane provides VPC's observed status
@@ -320,6 +328,7 @@ Circular dependencies are detected during the sequence phase and reported as dia
 ## Existing (Required) Resources
 
 `Resource.fromExistingByName()` creates a resource marked as `external: true`:
+
 - Has an observed proxy (for reading status)
 - No desired document (not emitted to Crossplane)
 - The runtime maps these to `requireResource` calls in the response
@@ -336,11 +345,13 @@ label selector, but xplane expects at most one — synthesis throws if more than
 ## Code Generation (`@xplane/codegen`)
 
 Generates typed Resource subclasses from:
+
 - **XRDs** — produces Spec/Status interfaces for the composite resource
 - **CRDs** — produces typed Resource classes with spec/status types
 - **OCI xpkg** — extracts CRDs from a Crossplane provider package
 
 Generated classes provide:
+
 - Typed constructor props (spec shape)
 - Typed status (for dependency reads)
 - `fromExistingByName()` and `fromExistingByLabels()` static methods

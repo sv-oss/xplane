@@ -20,12 +20,14 @@ xplane simplifies authoring Crossplane composition functions by providing a mode
 ### Inspiration
 
 xplane is inspired by:
+
 - **[AWS CDK](https://aws.amazon.com/cdk/)** — The construct pattern for composable, tree-based infrastructure definition
 - **[function-pythonic](https://github.com/crossplane-contrib/function-pythonic)** — Built-in dependency sequencer for automatic resource ordering
 
 ## Key Features
 
 ### Core Framework (`@xplane/core`)
+
 - **`Composition`**: Root construct for orchestrating resource composition with built-in dependency collection and sequencing
 - **`Resource`**: Type-safe wrapper for Kubernetes resources with automatic dependency tracking via proxy-wrapped `spec` and `status`
 - **Dependency Graph**: Automatically tracks resource dependencies and resolves creation order
@@ -36,6 +38,7 @@ xplane is inspired by:
 - **`runComposition()`**: Single entry point bridging composition classes to plain-data `CompositionResult`
 
 ### Developer Tools (`@xplane/devtools`)
+
 - **Assertions toolkit** for unit testing compositions — see [TESTING.md](TESTING.md)
 - `Template` class for verifying declared resources and their properties
 - `Match` matchers: `objectLike`, `arrayWith`, `stringLikeRegexp`, `absent`, `anyValue`, `not`
@@ -43,12 +46,14 @@ xplane is inspired by:
 - Snapshot testing via `toJSON()`
 
 ### Code Generation (`@xplane/codegen`)
+
 - Generate TypeScript type definitions from:
   - Local CRD files
   - Kubernetes API types (any version)
   - Crossplane provider OCI packages
 
 ### Function Runtime (`@xplane/function`)
+
 - Thin I/O adapter between Crossplane SDK wire format and `CompositionModule.run()`
 - Dispatches to loaders based on `input.kind`:
   - **InlineLoader** (`kind: Inline`): Evaluates bundled JavaScript from the `code` field in a VM sandbox
@@ -59,6 +64,7 @@ xplane is inspired by:
 - Zero knowledge of framework internals (no WeakMaps, no AsyncLocalStorage, no proxy access)
 
 ### Cluster Utilities (`@xplane/utils`)
+
 - Library + `xplane-utils` CLI for observing XRs created by xplane compositions
 - **Watcher**: list/watch an XR via `@kubernetes/client-node`, building a unified `XrSnapshot` (ready state, emitted/blocked composed resources from `status.xplane`, sync/throttle conditions, Kubernetes Events)
 - **Renderers**: auto-selecting TTY (live-updating tree + event tail via `log-update`) or CI (append-only with heartbeats, delta lines, and periodic unready/blocked snapshots) output
@@ -106,6 +112,20 @@ spec:
 EOF
 ```
 
+#### Runtime configuration
+
+The function uses the Crossplane SDK server. Command-line flags override environment variables.
+Run `node packages/function/bundle/serve.mjs --help` after building to list the flags.
+
+| Flag                      | Environment variable                                        | Default                |
+| ------------------------- | ----------------------------------------------------------- | ---------------------- |
+| `--address`               | `ADDRESS`                                                   | `0.0.0.0:9443`         |
+| `--tls-server-certs-dir`  | `TLS_SERVER_CERTS_DIR` (fallback: `TLS_DIR`)                | `/tls/server`          |
+| `--insecure`              | `INSECURE`                                                  | `false` (mTLS enabled) |
+| `--debug`, `-d`           | `DEBUG`                                                     | `false`                |
+| `--max-recv-message-size` | `MAX_RECV_MESSAGE_SIZE` (fallback: `MAX_GRPC_MESSAGE_SIZE`) | 4 MiB                  |
+| `--max-send-message-size` | `MAX_SEND_MESSAGE_SIZE`                                     | Same as receive limit  |
+
 ### Usage
 
 The runtime uses a `DispatchLoader` that routes to the appropriate loader based on `input.kind`:
@@ -151,24 +171,25 @@ spec:
         spec:
           url: https://github.com/org/compositions
           ref: main
-          path: vpc/dist              # directory (uses entryPoint)
-          entryPoint: index.js        # optional, default: index.js
-          tokenPath: /var/secrets/git-token  # mounted k8s secret
-          provider: github            # github | gitlab | bitbucket
+          path: vpc/dist # directory (uses entryPoint)
+          entryPoint: index.js # optional, default: index.js
+          tokenPath: /var/secrets/git-token # mounted k8s secret
+          provider: github # github | gitlab | bitbucket
 ```
 
 **Fields:**
 
-| Field | Required | Default | Description |
-|-------|----------|---------|-------------|
-| `url` | yes | — | HTTPS URL of the git repository |
-| `path` | yes | — | File (`.js`/`.cjs`/`.mjs`) or directory within the repo |
-| `ref` | no | HEAD | Branch, tag, or commit to checkout |
-| `entryPoint` | no | `index.js` | File to evaluate when `path` is a directory |
-| `tokenPath` | no | — | Path to a file containing the auth token |
-| `provider` | no | `github` | Auth format: `github`, `gitlab`, or `bitbucket` |
+| Field        | Required | Default    | Description                                             |
+| ------------ | -------- | ---------- | ------------------------------------------------------- |
+| `url`        | yes      | —          | HTTPS URL of the git repository                         |
+| `path`       | yes      | —          | File (`.js`/`.cjs`/`.mjs`) or directory within the repo |
+| `ref`        | no       | HEAD       | Branch, tag, or commit to checkout                      |
+| `entryPoint` | no       | `index.js` | File to evaluate when `path` is a directory             |
+| `tokenPath`  | no       | —          | Path to a file containing the auth token                |
+| `provider`   | no       | `github`   | Auth format: `github`, `gitlab`, or `bitbucket`         |
 
 **Behavior:**
+
 - Shallow clone (`depth: 1`, single branch) with sparse checkout — only the specified file/directory is written to disk
 - On-disk cache under `/tmp/xplane-git-cache/` — subsequent calls fetch updates instead of re-cloning
 - Auth token is read from `tokenPath` at load time and formatted per provider conventions
@@ -193,36 +214,36 @@ spec:
         spec:
           registry: ghcr.io
           repository: org/compositions/vpc
-          tag: v1.2.3                      # or `digest: sha256:...`
-          tagPullPolicy: Always            # optional, default: Always
-          entryPoint: index.js             # optional, default: index.js
-          auth:                            # optional; omit for anonymous pulls
-            type: dockerConfig             # basic | token | dockerConfig
+          tag: v1.2.3 # or `digest: sha256:...`
+          tagPullPolicy: Always # optional, default: Always
+          entryPoint: index.js # optional, default: index.js
+          auth: # optional; omit for anonymous pulls
+            type: dockerConfig # basic | token | dockerConfig
             configPath: /var/secrets/oci/config.json
 ```
 
 **Top-level fields:**
 
-| Field | Required | Default | Description |
-|-------|----------|---------|-------------|
-| `registry` | yes | — | Registry hostname (e.g. `ghcr.io`, `123.dkr.ecr.us-east-1.amazonaws.com`) |
-| `repository` | yes | — | Repository path within the registry |
-| `tag` | one of | — | Tag to resolve via `getManifest()` on every load |
-| `digest` | one of | — | Pinned digest (`sha256:…`); skips manifest re-resolution on cache hit |
-| `tagPullPolicy` | no | `Always` | `Always` re-resolves the manifest every load; `IfNotPresent` skips the registry round-trip when the tag has been resolved before and the extracted layer is still cached. Ignored when `digest` is set. |
-| `entryPoint` | no | `index.js` | File inside the tarball to evaluate |
-| `auth` | no | anonymous | Credential source — see below |
+| Field           | Required | Default    | Description                                                                                                                                                                                             |
+| --------------- | -------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `registry`      | yes      | —          | Registry hostname (e.g. `ghcr.io`, `123.dkr.ecr.us-east-1.amazonaws.com`)                                                                                                                               |
+| `repository`    | yes      | —          | Repository path within the registry                                                                                                                                                                     |
+| `tag`           | one of   | —          | Tag to resolve via `getManifest()` on every load                                                                                                                                                        |
+| `digest`        | one of   | —          | Pinned digest (`sha256:…`); skips manifest re-resolution on cache hit                                                                                                                                   |
+| `tagPullPolicy` | no       | `Always`   | `Always` re-resolves the manifest every load; `IfNotPresent` skips the registry round-trip when the tag has been resolved before and the extracted layer is still cached. Ignored when `digest` is set. |
+| `entryPoint`    | no       | `index.js` | File inside the tarball to evaluate                                                                                                                                                                     |
+| `auth`          | no       | anonymous  | Credential source — see below                                                                                                                                                                           |
 
 Exactly one of `tag` or `digest` must be set.
 
 **Authentication methods** (all token material is read from files — typically Kubernetes secret mounts — never inline in the spec):
 
-| `auth.type` | Required fields | Behavior |
-|-------------|-----------------|----------|
-| _omitted_ | — | Anonymous pull |
-| `basic` | `usernamePath`, `passwordPath` | Reads each file (trimmed) and sends `Authorization: Basic <base64(user:pass)>` |
-| `token` | `tokenPath` | Reads the file (trimmed) and sends `Authorization: Bearer <token>` |
-| `dockerConfig` | `configPath` | Resolves credentials for `registry` from a Docker `config.json` (basic auth) |
+| `auth.type`    | Required fields                | Behavior                                                                       |
+| -------------- | ------------------------------ | ------------------------------------------------------------------------------ |
+| _omitted_      | —                              | Anonymous pull                                                                 |
+| `basic`        | `usernamePath`, `passwordPath` | Reads each file (trimmed) and sends `Authorization: Basic <base64(user:pass)>` |
+| `token`        | `tokenPath`                    | Reads the file (trimmed) and sends `Authorization: Bearer <token>`             |
+| `dockerConfig` | `configPath`                   | Resolves credentials for `registry` from a Docker `config.json` (basic auth)   |
 
 Example with a Kubernetes secret containing `username` and `password` keys:
 
@@ -238,17 +259,16 @@ spec:
 ```
 
 **Behavior:**
+
 - Tag references re-resolve the manifest on every load so a moving tag picks up updates; digest references skip the round-trip on cache hit.
 - `tagPullPolicy: IfNotPresent` (Kubernetes `imagePullPolicy` semantics) skips the manifest fetch entirely when a previous load already resolved the same tag and its extracted layer is still on disk. Use this for immutable tags (e.g. commit-SHA tags) where the small staleness window is acceptable in exchange for zero registry traffic on subsequent loads.
 - On-disk cache under `/tmp/xplane-oci-cache/<layer-digest>/` — the tarball is fetched and extracted only on a cache miss. Tag→digest pointers are stored under `/tmp/xplane-oci-cache/tags/`.
 - Rejects manifests with zero or more than one layer, and any layer that is not `application/vnd.oci.image.layer.v1.tar+gzip` (or uncompressed `.tar`).
 - Tar extraction is strict (no absolute paths or `..` traversal).
 
-
 ### Framework Usage
 
 See [FRAMEWORK.md](FRAMEWORK.md) for detailed documentation and examples of using the core framework to author compositions in TypeScript.
-
 
 ## Code Generator
 
@@ -267,12 +287,12 @@ npx @xplane/codegen --help
 Generates one `.ts` file per `<group>/<version>` plus a barrel `index.ts` (suppress with `--no-barrel`). Each file declares `interface <Kind>Spec`, `interface <Kind>Status`, `interface <Kind>Props`, and a `class <Kind> extends Resource` that compositions can `new` directly. Interface names are namespaced (`<Group>V<Version><Kind>…`) to prevent collisions across API groups.
 Properties that have a default value in the schema are marked required on `<Kind>Spec` (the runtime shape read via `this.xr.spec`, since the API server populates them) but remain optional when passed to the constructor, so you don't have to supply values the schema already defaults.
 
-| Subcommand | Source |
-|-----------|--------|
-| `xrd`  | Crossplane `CompositeResourceDefinition` YAML (local path, `file://`, `https://`, or comma-separated list) |
-| `crd`  | Plain Kubernetes `CustomResourceDefinition` YAML (same URI rules as `xrd`) |
-| `k8s`  | Kubernetes core API schema for a specific version (`--k8s-version v1.31.0`) |
-| `xpkg` | Crossplane provider OCI package (`--oci xpkg.upbound.io/upbound/provider-aws-ec2:v2.5.0`); optionally restrict with `--groups` (supports `*` wildcards) |
+| Subcommand | Source                                                                                                                                                  |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `xrd`      | Crossplane `CompositeResourceDefinition` YAML (local path, `file://`, `https://`, or comma-separated list)                                              |
+| `crd`      | Plain Kubernetes `CustomResourceDefinition` YAML (same URI rules as `xrd`)                                                                              |
+| `k8s`      | Kubernetes core API schema for a specific version (`--k8s-version v1.31.0`)                                                                             |
+| `xpkg`     | Crossplane provider OCI package (`--oci xpkg.upbound.io/upbound/provider-aws-ec2:v2.5.0`); optionally restrict with `--groups` (supports `*` wildcards) |
 
 Shared flags: `--output-dir` (required), `--no-barrel`, `--readonly` (prefix all interface properties with `readonly`).
 
@@ -289,11 +309,11 @@ npx @xplane/codegen generate-types-from xpkg \
 
 For the `xpkg` subcommand, registry credentials are auto-detected from `$DOCKER_CONFIG/config.json` (or `~/.docker/config.json`) when present, or can be supplied explicitly via one of:
 
-| Flag(s) | Auth |
-|---------|------|
-| `--username <u> --password <p>` | HTTP Basic |
-| `--token <t>` | Bearer token |
-| `--docker-config <path>` | Docker `config.json` at the given path |
+| Flag(s)                         | Auth                                   |
+| ------------------------------- | -------------------------------------- |
+| `--username <u> --password <p>` | HTTP Basic                             |
+| `--token <t>`                   | Bearer token                           |
+| `--docker-config <path>`        | Docker `config.json` at the given path |
 
 These three modes are mutually exclusive; if none are set the resolver falls back to the auto-detected docker config or anonymous access.
 
@@ -301,9 +321,9 @@ These three modes are mutually exclusive; if none are set the resolver falls bac
 
 Generates a minimal Helm chart per XRD whose only resource is the XR itself. All `spec.*` fields become first-class Helm values, and the XRD's `openAPIV3Schema` becomes `values.schema.json` so `helm install` / `helm template` validate input automatically.
 
-| Subcommand | Source |
-|-----------|--------|
-| `xrd` | Crossplane `CompositeResourceDefinition` YAML (same URI rules as type generation) |
+| Subcommand | Source                                                                            |
+| ---------- | --------------------------------------------------------------------------------- |
+| `xrd`      | Crossplane `CompositeResourceDefinition` YAML (same URI rules as type generation) |
 
 Flags: `--uri`, `--output-dir` (required); `--chart-version` (default `0.1.0`).
 

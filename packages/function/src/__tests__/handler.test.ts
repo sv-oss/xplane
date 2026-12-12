@@ -263,10 +263,11 @@ describe('CompositionHandler', () => {
     };
     const handler = new CompositionHandler(makeLoader(mod));
     const rsp = await handler.RunFunction(makeRequest());
-    expect(
-      (rsp as unknown as { requirements?: { resources?: Record<string, unknown> } }).requirements
-        ?.resources?.['vpc-ref'],
-    ).toBeDefined();
+    expect(rsp.requirements?.resources['vpc-ref']).toEqual({
+      apiVersion: 'ec2.aws/v1',
+      kind: 'VPC',
+      matchName: 'my-vpc',
+    });
   });
 
   it('emits requireResource with namespace when provided', async () => {
@@ -287,10 +288,12 @@ describe('CompositionHandler', () => {
     };
     const handler = new CompositionHandler(makeLoader(mod));
     const rsp = await handler.RunFunction(makeRequest());
-    expect(
-      (rsp as unknown as { requirements?: { resources?: Record<string, unknown> } }).requirements
-        ?.resources?.['secret-ref'],
-    ).toBeDefined();
+    expect(rsp.requirements?.resources['secret-ref']).toEqual({
+      apiVersion: 'v1',
+      kind: 'Secret',
+      matchName: 'my-secret',
+      namespace: 'prod',
+    });
   });
 
   it('emits requireResource with matchLabels for label selectors', async () => {
@@ -310,10 +313,11 @@ describe('CompositionHandler', () => {
     };
     const handler = new CompositionHandler(makeLoader(mod));
     const rsp = await handler.RunFunction(makeRequest());
-    expect(
-      (rsp as unknown as { requirements?: { resources?: Record<string, unknown> } }).requirements
-        ?.resources?.['v1/ConfigMap?env=prod'],
-    ).toBeDefined();
+    expect(rsp.requirements?.resources['v1/ConfigMap?env=prod']).toEqual({
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      matchLabels: { labels: { env: 'prod' } },
+    });
   });
 
   it('formats cycle diagnostic messages', async () => {

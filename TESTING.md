@@ -226,9 +226,7 @@ template.hasResource('ec2.aws.crossplane.io/v1beta1', 'Subnet', {
   spec: {
     forProvider: {
       cidrBlock: Match.anyValue(),
-      tags: Match.arrayWith([
-        Match.objectLike({ key: 'Team', value: 'platform' }),
-      ]),
+      tags: Match.arrayWith([Match.objectLike({ key: 'Team', value: 'platform' })]),
     },
   },
 });
@@ -324,7 +322,10 @@ class ProjectBucketComposition extends Composition {
   constructor() {
     super();
     const project = Resource.fromExistingByName(
-      this, 'gcp.upbound.io/v1beta1', 'Project', 'shared-project',
+      this,
+      'gcp.upbound.io/v1beta1',
+      'Project',
+      'shared-project',
     );
 
     new Resource(this, 'bucket', {
@@ -383,8 +384,7 @@ The simulation result includes `conditions` for error states:
 it('reports missing required resource condition', () => {
   const result = Simulator.synthesize(ProjectBucketComposition, {
     xr: { spec: {} },
-  })
-    .run();
+  }).run();
 
   expect(result.conditions).toContainEqual(
     expect.objectContaining({
@@ -509,42 +509,42 @@ describe('NetworkComposition', () => {
 
 ### `Template`
 
-| Method | Description |
-|--------|-------------|
-| `Template.synthesize(Ctor, options?)` | Inject XR/environment, instantiate composition, return Template |
-| `Template.fromComposition(comp)` | Build from existing Composition instance |
-| `Template.fromResources(resources)` | Build from raw KubernetesResource array |
-| `resourceCountIs(apiVersion, kind, count)` | Assert resource count |
-| `hasResource(apiVersion, kind, props?)` | Assert at least one resource matches |
-| `hasResourceSpec(apiVersion, kind, specProps)` | Assert at least one resource's spec matches |
-| `hasResourceMetadata(apiVersion, kind, metaProps)` | Assert at least one resource's metadata matches |
-| `allResources(apiVersion, kind, props)` | Assert ALL resources of that type match |
-| `findResources(apiVersion, kind, props?)` | Return matching resources (never throws) |
-| `toJSON()` | Return deep-cloned resource array for snapshots |
+| Method                                             | Description                                                     |
+| -------------------------------------------------- | --------------------------------------------------------------- |
+| `Template.synthesize(Ctor, options?)`              | Inject XR/environment, instantiate composition, return Template |
+| `Template.fromComposition(comp)`                   | Build from existing Composition instance                        |
+| `Template.fromResources(resources)`                | Build from raw KubernetesResource array                         |
+| `resourceCountIs(apiVersion, kind, count)`         | Assert resource count                                           |
+| `hasResource(apiVersion, kind, props?)`            | Assert at least one resource matches                            |
+| `hasResourceSpec(apiVersion, kind, specProps)`     | Assert at least one resource's spec matches                     |
+| `hasResourceMetadata(apiVersion, kind, metaProps)` | Assert at least one resource's metadata matches                 |
+| `allResources(apiVersion, kind, props)`            | Assert ALL resources of that type match                         |
+| `findResources(apiVersion, kind, props?)`          | Return matching resources (never throws)                        |
+| `toJSON()`                                         | Return deep-cloned resource array for snapshots                 |
 
 ### `Match`
 
-| Method | Description |
-|--------|-------------|
-| `Match.objectLike(pattern)` | Deep-partial object match |
-| `Match.objectEquals(pattern)` | Exact object match |
-| `Match.arrayWith(items)` | Array subset match (in order) |
-| `Match.arrayEquals(items)` | Exact array match |
-| `Match.stringLikeRegexp(pattern)` | String regex match |
-| `Match.absent()` | Assert value is undefined |
-| `Match.anyValue()` | Assert any non-null/undefined value |
-| `Match.not(pattern)` | Invert a match |
-| `Match.pending(expected?)` | Assert value is an unresolved dependency. Optional `{ source?, path? }` for specifics |
+| Method                            | Description                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------- |
+| `Match.objectLike(pattern)`       | Deep-partial object match                                                             |
+| `Match.objectEquals(pattern)`     | Exact object match                                                                    |
+| `Match.arrayWith(items)`          | Array subset match (in order)                                                         |
+| `Match.arrayEquals(items)`        | Exact array match                                                                     |
+| `Match.stringLikeRegexp(pattern)` | String regex match                                                                    |
+| `Match.absent()`                  | Assert value is undefined                                                             |
+| `Match.anyValue()`                | Assert any non-null/undefined value                                                   |
+| `Match.not(pattern)`              | Invert a match                                                                        |
+| `Match.pending(expected?)`        | Assert value is an unresolved dependency. Optional `{ source?, path? }` for specifics |
 
 ### `Simulator`
 
-| Method | Description |
-|--------|-------------|
-| `Simulator.synthesize(Ctor, options?)` | Inject XR/environment, instantiate, return Simulator |
-| `Simulator.fromComposition(comp)` | Build from existing Composition instance |
-| `withObserved(resources)` | Provide observed cluster state for composed resources |
-| `withExisting(resources)` | Provide existing cluster resource data (keyed by ref key) |
-| `run()` | Run simulation, returns `{ emitted: Template, blocked: Template, conditions }` |
+| Method                                 | Description                                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------------ |
+| `Simulator.synthesize(Ctor, options?)` | Inject XR/environment, instantiate, return Simulator                           |
+| `Simulator.fromComposition(comp)`      | Build from existing Composition instance                                       |
+| `withObserved(resources)`              | Provide observed cluster state for composed resources                          |
+| `withExisting(resources)`              | Provide existing cluster resource data (keyed by ref key)                      |
+| `run()`                                | Run simulation, returns `{ emitted: Template, blocked: Template, conditions }` |
 
 ### `SynthesizeOptions`
 

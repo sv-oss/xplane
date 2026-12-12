@@ -1,4 +1,3 @@
-
 # Framework Usage
 
 Work in progress - documentation for using the core framework to author compositions in TypeScript. This is a higher-level overview; see the source code and tests for more details and examples.
@@ -71,6 +70,7 @@ interface CompositionModule {
 - **`CompositionResult`** — plain serializable data: `resources`, `externalResources`, `xrStatus`, `diagnostics`
 
 The runtime never touches framework internals (no WeakMaps, no AsyncLocalStorage, no proxy access). The framework's `runComposition()` is the single entry point that:
+
 1. Sets up internal context (DependencyGraph, EdgeCollector, AsyncLocalStorage)
 2. Instantiates the Composition class
 3. Runs the pipeline (hydrate → resolve → sequence → diagnose → emit)
@@ -218,11 +218,11 @@ class MyComposition extends Composition {
 
 Each existing resource provides three tracked proxies:
 
-| Proxy | Description | Example |
-|-------|-------------|---------|
-| `.status` | Observed status fields | `project.status.atProvider.projectId` |
-| `.spec` | Observed spec fields | `project.spec.forProvider.region` |
-| `.root` | Arbitrary top-level fields (beyond `spec`/`status`) | `secret.root.data.password` |
+| Proxy     | Description                                         | Example                               |
+| --------- | --------------------------------------------------- | ------------------------------------- |
+| `.status` | Observed status fields                              | `project.status.atProvider.projectId` |
+| `.spec`   | Observed spec fields                                | `project.spec.forProvider.region`     |
+| `.root`   | Arbitrary top-level fields (beyond `spec`/`status`) | `secret.root.data.password`           |
 
 The `.root` proxy is useful for non-standard resources like Secrets or ConfigMaps that store data outside `spec`/`status`:
 
@@ -301,7 +301,7 @@ const byLabel = Project.fromExistingByLabels(this, { env: 'prod' });
 ### Direct Desired / Observed Access
 
 Reading a field on a resource proxy is **desired-first**: once your composition writes to a
-path, reading it back returns the *desired* value and no longer sees the runtime-observed
+path, reading it back returns the _desired_ value and no longer sees the runtime-observed
 state. When you need to inspect observed and desired state explicitly — for example to preserve
 server-managed annotations that must survive your own writes — use the dedicated accessors:
 
@@ -350,15 +350,15 @@ resource stays blocked until it is.
 #### Gotchas: references are snapshots, and don't spread them
 
 **References are captured at assignment time — order matters.** Reading another resource's
-field yields a *snapshot* of that reference (the source resource + path), not a live binding.
+field yields a _snapshot_ of that reference (the source resource + path), not a live binding.
 Every cross-resource read behaves this way: resource fields, `setDesired`, constructor props,
 and `this.xr.status` writes. So a later override on the source does **not** flow back into a
 consumer that already captured it:
 
 ```ts
-b.spec.foo = a.spec.foo;   // b snapshots a.spec.foo
-c.spec.foo = b.spec.foo;   // c snapshots b.spec.foo — which is still a plain alias to a
-b.spec.foo.bar = 'baz';    // adds an override to b ONLY
+b.spec.foo = a.spec.foo; // b snapshots a.spec.foo
+c.spec.foo = b.spec.foo; // c snapshots b.spec.foo — which is still a plain alias to a
+b.spec.foo.bar = 'baz'; // adds an override to b ONLY
 
 // Result: b.spec.foo → a's value + { bar }, but c.spec.foo → a's value (no bar).
 ```
@@ -371,7 +371,7 @@ the whole chain.
 
 **Don't spread proxies or references.** A resource field / reference is a live proxy (or a
 pending marker), not a plain object, so `{ ...resource.spec }` and `[...resource.status.list]`
-do *not* do what they look like:
+do _not_ do what they look like:
 
 - `{ ...aReference }` copies the pending marker's internals (or per-key proxies), not the
   concrete value — it silently replaces the target with the whole referenced value rather than
@@ -415,10 +415,10 @@ class MyComposition extends Composition {
   constructor() {
     super({
       usageOptions: {
-        emitImplicitEdges: false,     // synthesize Usages for field-level reads (default false)
-        emitExplicitEdges: true,      // synthesize Usages for node.addDependency links (default true)
-        replayDeletion: false,        // forwarded to spec.replayDeletion (default false)
-        includeExternal: false,       // emit Usages whose `of` is a fromExistingByName target (default false)
+        emitImplicitEdges: false, // synthesize Usages for field-level reads (default false)
+        emitExplicitEdges: true, // synthesize Usages for node.addDependency links (default true)
+        replayDeletion: false, // forwarded to spec.replayDeletion (default false)
+        includeExternal: false, // emit Usages whose `of` is a fromExistingByName target (default false)
         includeInXplaneStatus: false, // show synthesized Usages in status.xplane.emittedResources (default false)
       },
     });
@@ -510,17 +510,17 @@ The resulting CJS bundle assigns `exports.run = ...`, which is exactly what the 
 
 #### What's Available in the Sandbox
 
-If you do *not* fully bundle and instead rely on the VM context, these globals are provided:
+If you do _not_ fully bundle and instead rely on the VM context, these globals are provided:
 
-| Category | Globals |
-|----------|---------|
-| xplane | `Composition`, `Resource`, `Construct`, `runComposition` |
-| Standard JS | `JSON`, `Math`, `Date`, `Array`, `Object`, `Map`, `Set`, `RegExp`, `Promise` |
-| Errors | `Error`, `TypeError`, `RangeError` |
-| Text/Encoding | `TextEncoder`, `TextDecoder`, `Buffer`, `atob`, `btoa` |
-| URLs | `URL`, `URLSearchParams`, `encodeURIComponent`, `decodeURIComponent` |
-| Numbers | `parseInt`, `parseFloat`, `isNaN`, `isFinite` |
-| Other | `console`, `require`, `exports` |
+| Category      | Globals                                                                      |
+| ------------- | ---------------------------------------------------------------------------- |
+| xplane        | `Composition`, `Resource`, `Construct`, `runComposition`                     |
+| Standard JS   | `JSON`, `Math`, `Date`, `Array`, `Object`, `Map`, `Set`, `RegExp`, `Promise` |
+| Errors        | `Error`, `TypeError`, `RangeError`                                           |
+| Text/Encoding | `TextEncoder`, `TextDecoder`, `Buffer`, `atob`, `btoa`                       |
+| URLs          | `URL`, `URLSearchParams`, `encodeURIComponent`, `decodeURIComponent`         |
+| Numbers       | `parseInt`, `parseFloat`, `isNaN`, `isFinite`                                |
+| Other         | `console`, `require`, `exports`                                              |
 
 No filesystem, network, or child process access is available inside the sandbox. The code has a **5-second execution timeout** to prevent infinite loops.
 
@@ -554,8 +554,8 @@ This code runs as-is inside the VM — no bundler, no build step. The sandbox pr
 
 #### Summary
 
-| Approach | Pros | Cons |
-|----------|------|------|
-| **Full bundle with `exports.run`** (recommended) | Self-contained, no version coupling, reproducible | Larger output, duplicates classes in memory |
-| **Lightweight bundle with `vmGlobals()`** | Minimal size, uses host's runtime | Tied to the function pod's `@xplane/core` version |
-| **Rely on sandbox globals** (no bundler) | Zero build step, smallest payload | Tied to pod version, no type safety |
+| Approach                                         | Pros                                              | Cons                                              |
+| ------------------------------------------------ | ------------------------------------------------- | ------------------------------------------------- |
+| **Full bundle with `exports.run`** (recommended) | Self-contained, no version coupling, reproducible | Larger output, duplicates classes in memory       |
+| **Lightweight bundle with `vmGlobals()`**        | Minimal size, uses host's runtime                 | Tied to the function pod's `@xplane/core` version |
+| **Rely on sandbox globals** (no bundler)         | Zero build step, smallest payload                 | Tied to pod version, no type safety               |

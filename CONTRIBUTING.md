@@ -142,7 +142,6 @@ Cleanup always checks out the default branch, never PR code. Cleanup and both
 publishing workflows share a concurrency group so registry mutations cannot race.
 GitHub Actions may replace older pending runs within that group.
 
-
 ### Code Quality
 
 - **Linting**: [Biome](https://biomejs.dev/) (formatting + linting)

@@ -2,7 +2,7 @@ name: Cleanup Prereleases
 
 on:
   schedule:
-    - cron: '0 4 * * 0'
+    - cron: "0 4 * * 0"
   workflow_dispatch:
     inputs:
       dry-run:
@@ -10,9 +10,9 @@ on:
         type: boolean
         default: true
       retention-days:
-        description: 'Override retention days (blank uses defaults; 0 removes all PR previews, including open PRs)'
+        description: "Override retention days (blank uses defaults; 0 removes all PR previews, including open PRs)"
         type: string
-        default: ''
+        default: ""
 
 permissions:
   contents: read
@@ -46,7 +46,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version-file: 'package.json'
+          node-version-file: "package.json"
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
@@ -75,7 +75,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version-file: 'package.json'
+          node-version-file: "package.json"
           package-manager-cache: false
 
       - name: Setup Docker Buildx

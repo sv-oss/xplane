@@ -3,7 +3,7 @@
   "version": "0.3.3",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.1.1",
+  "packageManager": "pnpm@11.29.1",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -20,12 +20,12 @@
     "prepare": "husky"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.4.15",
-    "@nx/js": "^22.7.8",
+    "@biomejs/biome": "2.6.10",
+    "@nx/js": "^24.1.1",
     "esbuild": "^0.28.2",
     "husky": "^9.1.7",
-    "nx": "^22.7.8",
-    "turbo": "2.9.14",
+    "nx": "^24.1.1",
+    "turbo": "2.11.14",
     "typescript": "6.0.3"
   }
 }
