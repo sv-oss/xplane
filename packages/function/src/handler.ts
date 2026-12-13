@@ -270,11 +270,13 @@ function extractInput(req: RunFunctionRequest): CompositionInput {
   // Observed required (existing) resources — keep all items for label selectors
   const observedRequired: Record<string, Record<string, unknown>[]> = {};
   for (const [refKey, resolved] of Object.entries(getRequiredResources(req))) {
-    if (resolved?.items.length) {
-      const items = resolved.items
+    // An entry with no items still means Crossplane resolved the requirement
+    // and found nothing; keep it so compositions can tell that apart from a
+    // requirement that has not been fetched yet (see Resource.isRequirementResolved).
+    if (resolved) {
+      observedRequired[refKey] = resolved.items
         .map((item) => toObject(item) as Record<string, unknown> | null)
         .filter((obj): obj is Record<string, unknown> => obj !== null);
-      if (items.length) observedRequired[refKey] = items;
     }
   }
 

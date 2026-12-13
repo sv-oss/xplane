@@ -140,6 +140,37 @@ describe('runComposition', () => {
     );
   });
 
+  it('lists what a blocked resource waits for even when it only waits on another blocked resource', () => {
+    class TestComp extends Composition {
+      constructor() {
+        super();
+        const vpc = new Resource(this, 'vpc', { apiVersion: 'v1', kind: 'ConfigMap' });
+        const subnet = new Resource(this, 'subnet', {
+          apiVersion: 'v1',
+          kind: 'ConfigMap',
+          // biome-ignore lint/suspicious/noExplicitAny: Resource proxy allows deep chaining at runtime
+          data: { url: `https://${(vpc as any).status.host}` },
+        });
+        new Resource(this, 'route', {
+          apiVersion: 'v1',
+          kind: 'ConfigMap',
+          // biome-ignore lint/suspicious/noExplicitAny: Resource proxy allows deep chaining at runtime
+          data: { name: (subnet as any).metadata.name },
+        });
+      }
+    }
+
+    const result = runComposition(TestComp, emptyInput());
+    const byPath = Object.fromEntries(
+      result.blockedResources.map((b) => [b.nodePath, b.waitingFor]),
+    );
+
+    expect(byPath.subnet).toEqual(['vpc.status.host']);
+    expect(byPath.route).toEqual(['subnet.metadata.name']);
+    // Only the root cause is a diagnostic.
+    expect(result.diagnostics.map((d) => d.resource)).toEqual(['Composition/subnet']);
+  });
+
   it('resolves dependencies when observed state is available', () => {
     class TestComp extends Composition {
       constructor() {

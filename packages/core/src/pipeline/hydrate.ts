@@ -3,6 +3,7 @@ import {
   getResourceRef,
   hydrateObserved,
   isExternal,
+  markRequirementResolved,
   pickSingle,
 } from '../core/resource.js';
 
@@ -21,6 +22,7 @@ export function hydrate(state: PipelineState): PipelineState {
       if (ref) {
         const list = state.observedRequired.get(ref.refKey);
         if (list) {
+          markRequirementResolved(resource);
           const observed = pickSingle(list, ref.refKey);
           if (observed) hydrateObserved(resource, observed);
         }

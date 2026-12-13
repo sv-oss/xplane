@@ -81,6 +81,12 @@ interface ResourceInternals {
   external: boolean;
   /** For external resources: the lookup key. */
   externalRef?: ExternalResourceRef;
+  /**
+   * For external resources: Crossplane has answered the lookup (possibly with
+   * no match). Captured at construction and hydration rather than read from the
+   * ambient composition context, so it stays valid after that scope exits.
+   */
+  requirementResolved?: boolean;
   /** Framework config. */
   config: ResourceConfig;
   /** Custom readiness checks registered by the composition author. */
@@ -216,6 +222,18 @@ export class Resource extends Construct {
   }
 
   /**
+   * For resources created with `fromExistingByName` / `fromExistingByLabels`:
+   * true once Crossplane has answered the lookup, including when nothing
+   * matched. `getObserved` is `undefined` both before the first answer and
+   * when nothing matched, so use this to tell "not fetched yet" from
+   * "does not exist". Always false for non-external resources, and false when
+   * the lookup key is still unresolved.
+   */
+  isRequirementResolved(): boolean {
+    return getResourceInternals(this).requirementResolved === true;
+  }
+
+  /**
    * Read a value from this resource's DESIRED document by dot-path or path
    * segments. Returns the raw stored value — which may be an unresolved pending
    * reference for a cross-resource assignment — or `defaultValue` when the path
@@ -300,6 +318,7 @@ export class Resource extends Construct {
     if (ctx) {
       const list = ctx.requiredResources.get(refKey);
       if (list) {
+        internal.requirementResolved = true;
         Object.assign(internal.observed, pickSingle(list, refKey));
       }
     }
@@ -346,6 +365,7 @@ export class Resource extends Construct {
     if (ctx) {
       const list = ctx.requiredResources.get(refKey);
       if (list) {
+        internal.requirementResolved = true;
         Object.assign(internal.observed, pickSingle(list, refKey));
       }
     }
@@ -478,6 +498,11 @@ export function getObservedDocument(resource: Resource): Record<string, unknown>
 export function hydrateObserved(resource: Resource, data: Record<string, unknown>): void {
   const internal = getResourceInternals(resource);
   Object.assign(internal.observed, data);
+}
+
+/** Record that Crossplane has answered this external resource's lookup. */
+export function markRequirementResolved(resource: Resource): void {
+  getResourceInternals(resource).requirementResolved = true;
 }
 
 export function isExternal(resource: Resource): boolean {

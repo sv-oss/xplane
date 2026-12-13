@@ -1443,6 +1443,195 @@ describe('Pipeline: PendingTemplate (template literal support)', () => {
     );
   });
 
+  it('reports each PendingTemplate slot as a pending path in diagnostics', () => {
+    const ctx = createContext();
+    compositionStorage.run(ctx, () =>
+      tokenRegistryStorage.run(createTokenRegistry(), () => {
+        class TestComp extends Composition {
+          svc: Resource;
+          dm: Resource;
+          constructor() {
+            super();
+            this.svc = new Resource(this, 'svc', {
+              apiVersion: 'serving.knative.dev/v1',
+              kind: 'Service',
+            });
+            const svcAny = this.svc as unknown as { metadata: { name: unknown } };
+            this.dm = new Resource(this, 'dm', {
+              apiVersion: 'serving.knative.dev/v1beta1',
+              kind: 'DomainMapping',
+              metadata: { name: `${svcAny.metadata.name}.example.com` },
+            });
+          }
+        }
+        const comp = new TestComp();
+        const state = diagnose(sequence(buildState(comp, [comp.svc, comp.dm])));
+
+        const diag = state.diagnostics.find((d) => d.resource === getResourceRef(comp.dm).id);
+        expect(diag?.reason).toBe('pending');
+        expect(diag?.pendingPaths).toEqual([
+          {
+            path: 'metadata.name',
+            waitingOn: { resource: getResourceRef(comp.svc).id, path: 'metadata.name' },
+          },
+        ]);
+      }),
+    );
+  });
+
+  describe('PendingTemplate diagnostics with dependents', () => {
+    const build = () => {
+      const ctx = createContext();
+      return compositionStorage.run(ctx, () =>
+        tokenRegistryStorage.run(createTokenRegistry(), () => {
+          class TestComp extends Composition {
+            a: Resource;
+            b: Resource;
+            c: Resource;
+            constructor() {
+              super();
+              this.a = new Resource(this, 'a', { apiVersion: 'v1', kind: 'ConfigMap' });
+              this.b = new Resource(this, 'b', { apiVersion: 'v1', kind: 'ConfigMap' });
+              const a = this.a as unknown as { status: { x: unknown; y: unknown } };
+              const b = this.b as unknown as { metadata: { name: unknown } };
+              (this.b as unknown as { data: unknown }).data = {
+                joined: `${a.status.x}-${a.status.y}`,
+              };
+              this.c = new Resource(this, 'c', { apiVersion: 'v1', kind: 'ConfigMap' });
+              (this.c as unknown as { data: unknown }).data = { fromB: b.metadata.name };
+            }
+          }
+          return new TestComp();
+        }),
+      );
+    };
+
+    it('reports only the root cause as a diagnostic but keeps waiting paths for every blocked resource', () => {
+      const comp = build();
+      const diagnosed = diagnose(sequence(buildState(comp, [comp.a, comp.b, comp.c])));
+      const bId = getResourceRef(comp.b).id;
+      const cId = getResourceRef(comp.c).id;
+
+      // C only waits on the blocked B, so the root-cause list omits it...
+      expect(diagnosed.diagnostics.some((d) => d.resource === cId)).toBe(false);
+      expect(diagnosed.diagnostics.some((d) => d.resource === bId)).toBe(true);
+      // ...but its waiting paths are still available for the status.
+      expect(diagnosed.pendingPathsByResource?.get(cId)).toEqual([
+        { path: 'data.fromB', waitingOn: { resource: bId, path: 'metadata.name' } },
+      ]);
+    });
+
+    it('keeps waiting paths for a template whose slots all wait on a not-found external', () => {
+      const ctx = createContext();
+      const comp = compositionStorage.run(ctx, () =>
+        tokenRegistryStorage.run(createTokenRegistry(), () => {
+          class TestComp extends Composition {
+            ext = Resource.fromExistingByName(this, 'test.io/v1', 'Project', 'missing');
+            b = new Resource(this, 'b', { apiVersion: 'v1', kind: 'ConfigMap' });
+            constructor() {
+              super();
+              const ext = this.ext as unknown as { status: { url: unknown } };
+              (this.b as unknown as { data: unknown }).data = { url: `https://${ext.status.url}` };
+            }
+          }
+          return new TestComp();
+        }),
+      );
+      const diagnosed = diagnose(sequence(buildState(comp, [comp.ext, comp.b])));
+      const bId = getResourceRef(comp.b).id;
+
+      expect(diagnosed.diagnostics.some((d) => d.reason === 'not-found')).toBe(true);
+      expect(diagnosed.diagnostics.some((d) => d.resource === bId)).toBe(false);
+      expect(diagnosed.pendingPathsByResource?.get(bId)).toEqual([
+        {
+          path: 'data.url',
+          waitingOn: { resource: getResourceRef(comp.ext).id, path: 'status.url' },
+        },
+      ]);
+    });
+
+    it('reports a cycle when pending values wait on each other', () => {
+      const ctx = createContext();
+      const comp = compositionStorage.run(ctx, () =>
+        tokenRegistryStorage.run(createTokenRegistry(), () => {
+          class TestComp extends Composition {
+            a = new Resource(this, 'a', { apiVersion: 'v1', kind: 'ConfigMap' });
+            b = new Resource(this, 'b', { apiVersion: 'v1', kind: 'ConfigMap' });
+            constructor() {
+              super();
+              const a = this.a as unknown as { status: { x: unknown } };
+              const b = this.b as unknown as { status: { y: unknown } };
+              (this.a as unknown as { data: unknown }).data = { url: `https://${b.status.y}` };
+              (this.b as unknown as { data: unknown }).data = { ref: a.status.x };
+            }
+          }
+          return new TestComp();
+        }),
+      );
+      const diagnosed = diagnose(sequence(buildState(comp, [comp.a, comp.b])));
+      const aId = getResourceRef(comp.a).id;
+      const bId = getResourceRef(comp.b).id;
+
+      const cycle = diagnosed.diagnostics.filter((d) => d.reason === 'cycle');
+      expect(cycle).toHaveLength(1);
+      expect(cycle[0]!.cycle).toEqual([aId, bId, aId]);
+    });
+
+    it('reports only the slots of a partially resolved template that are still unobserved', () => {
+      const comp = build();
+      hydrateObserved(comp.a, { status: { x: 'ready' } });
+      const diagnosed = diagnose(sequence(buildState(comp, [comp.a, comp.b, comp.c])));
+      const bDiag = diagnosed.diagnostics.find((d) => d.resource === getResourceRef(comp.b).id);
+      expect(bDiag?.pendingPaths).toEqual([
+        {
+          path: 'data.joined',
+          waitingOn: { resource: getResourceRef(comp.a).id, path: 'status.y' },
+        },
+      ]);
+    });
+  });
+
+  describe('Resource.isRequirementResolved', () => {
+    const refKey = 'test.io/v1/Project/my-project';
+    const build = (requiredResources: Map<string, Record<string, unknown>[]>) => {
+      const ctx = { ...createContext(), requiredResources };
+      class TestComp extends Composition {
+        ext = Resource.fromExistingByName(this, 'test.io/v1', 'Project', 'my-project');
+        own = new Resource(this, 'own', { apiVersion: 'v1', kind: 'ConfigMap' });
+      }
+      const comp = compositionStorage.run(ctx, () => new TestComp());
+      // Evaluated after the construction scope has exited, as readiness checks are.
+      return [comp.ext.isRequirementResolved(), comp.own.isRequirementResolved()];
+    };
+
+    it('is false before Crossplane has answered the lookup', () => {
+      expect(build(new Map())[0]).toBe(false);
+    });
+
+    it('is true when the lookup was answered with no matches', () => {
+      expect(build(new Map([[refKey, []]]))[0]).toBe(true);
+    });
+
+    it('is true when the lookup was answered with a match', () => {
+      expect(build(new Map([[refKey, [{ metadata: { name: 'my-project' } }]]]))[0]).toBe(true);
+    });
+
+    it('is true after hydration answers a lookup that was not in the construction context', () => {
+      const ctx = createContext();
+      class TestComp extends Composition {
+        ext = Resource.fromExistingByName(this, 'test.io/v1', 'Project', 'my-project');
+      }
+      const comp = compositionStorage.run(ctx, () => new TestComp());
+      expect(comp.ext.isRequirementResolved()).toBe(false);
+      hydrate(buildState(comp, [comp.ext], new Map(), new Map([[refKey, []]])));
+      expect(comp.ext.isRequirementResolved()).toBe(true);
+    });
+
+    it('is false for non-external resources', () => {
+      expect(build(new Map([[refKey, []]]))[1]).toBe(false);
+    });
+  });
+
   it('resolves a PendingTemplate when observed data is available', () => {
     const ctx = createContext();
     compositionStorage.run(ctx, () =>
@@ -2028,6 +2217,37 @@ describe('Pipeline: PendingMerge (clone-and-override)', () => {
         resource: getResourceRef(comp.b).id,
         path: 'spec.foo',
       });
+    });
+  });
+
+  it('does not report an already-observed override reference as a wait when the base is unobserved', () => {
+    const ctx = createContext();
+    compositionStorage.run(ctx, () => {
+      class SelfRefComp extends Composition {
+        b = new Resource(this, 'b', { apiVersion: 'v1', kind: 'B' });
+        a = new Resource(this, 'a', { apiVersion: 'v1', kind: 'A' });
+        constructor() {
+          super();
+          // biome-ignore lint/suspicious/noExplicitAny: deep proxy chaining in tests
+          const bAny = this.b as any;
+          // biome-ignore lint/suspicious/noExplicitAny: deep proxy chaining in tests
+          const aAny = this.a as any;
+          aAny.spec.foo = bAny.spec.foo;
+          // An override that reads a's own (already observed) status.
+          aAny.spec.foo.owner = aAny.status.id;
+        }
+      }
+      const comp = new SelfRefComp();
+      hydrateObserved(comp.a, { status: { id: 'abc' } });
+      const state = buildState(comp, [comp.b, comp.a]);
+      resolve(state);
+
+      const diagnosed = diagnose(sequence(state));
+      const aId = getResourceRef(comp.a).id;
+      expect(diagnosed.diagnostics.some((d) => d.reason === 'cycle')).toBe(false);
+      expect(diagnosed.pendingPathsByResource?.get(aId)?.map((p) => p.waitingOn)).toEqual([
+        { resource: getResourceRef(comp.b).id, path: 'spec.foo' },
+      ]);
     });
   });
 

@@ -141,7 +141,11 @@ export function runComposition<TSpec, TStatus, TContext extends object>(
     const kind = typeof desired.kind === 'string' ? desired.kind : '';
     const k8sName = extractMetadataName(desired);
     const namespace = extractMetadataNamespace(desired);
-    const waitingFor = describeWaitingFor(nodePath, state.diagnostics);
+    const waitingFor = describeWaitingFor(
+      nodePath,
+      state.diagnostics,
+      state.pendingPathsByResource,
+    );
     blockedResources.push({
       nodePath,
       apiVersion,
@@ -164,9 +168,11 @@ export function runComposition<TSpec, TStatus, TContext extends object>(
 }
 
 /**
- * Build a human-readable `waitingFor` list for a blocked resource from the
- * matching diagnostic. Each entry describes one thing the resource is waiting
- * on (one entry per pending path, or a single entry for cycle/not-found).
+ * Build a human-readable `waitingFor` list for a blocked resource. Pending
+ * paths come from the unfiltered per-resource map, so a resource that only
+ * waits on other blocked resources still says what it waits for; cycle,
+ * not-found and dependency reasons come from the matching diagnostics. Each
+ * entry describes one thing the resource is waiting on.
  */
 function describeWaitingFor(
   name: string,
@@ -178,12 +184,23 @@ function describeWaitingFor(
     detail?: string;
     waitingOn?: string[];
   }>,
+  pendingPathsByResource?: ReadonlyMap<
+    string,
+    Array<{ path: string; waitingOn: { resource: string; path: string } }>
+  >,
 ): string[] | undefined {
   const id = `Composition/${name}`;
-  const matching = diagnostics.filter((d) => d.resource === id || d.resource === name);
-  if (matching.length === 0) return undefined;
+  const matching = diagnostics.filter(
+    (d) => d.reason !== 'pending' && (d.resource === id || d.resource === name),
+  );
 
   const out: string[] = [];
+  for (const p of pendingPathsByResource?.get(id) ?? pendingPathsByResource?.get(name) ?? []) {
+    const dep = p.waitingOn.resource.startsWith('Composition/')
+      ? p.waitingOn.resource.slice('Composition/'.length)
+      : p.waitingOn.resource;
+    out.push(`${dep}.${p.waitingOn.path}`);
+  }
   for (const diag of matching) {
     if (diag.reason === 'cycle') {
       out.push(`circular dependency: ${(diag.cycle ?? []).join(' → ')}`);
@@ -197,15 +214,6 @@ function describeWaitingFor(
       for (const dep of diag.waitingOn) {
         const stripped = dep.startsWith('Composition/') ? dep.slice('Composition/'.length) : dep;
         out.push(`${stripped} to be Ready`);
-      }
-      continue;
-    }
-    if (diag.pendingPaths && diag.pendingPaths.length > 0) {
-      for (const p of diag.pendingPaths) {
-        const dep = p.waitingOn.resource.startsWith('Composition/')
-          ? p.waitingOn.resource.slice('Composition/'.length)
-          : p.waitingOn.resource;
-        out.push(`${dep}.${p.waitingOn.path}`);
       }
     }
   }
