@@ -129,7 +129,7 @@ function parseXplane(status: Record<string, unknown> | undefined): XplaneStatus 
       };
       if (Array.isArray(r.waitingFor)) {
         const wf = (r.waitingFor as unknown[]).filter((s): s is string => typeof s === 'string');
-        if (wf.length > 0) entry.waitingFor = wf;
+        if (wf.length > 0) entry.waitingFor = [...new Set(wf)];
       }
       blocked.push(entry);
     }

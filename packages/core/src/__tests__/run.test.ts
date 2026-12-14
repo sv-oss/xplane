@@ -115,8 +115,13 @@ describe('runComposition', () => {
         new Resource(this, 'subnet', {
           apiVersion: 'ec2.aws.crossplane.io/v1beta1',
           kind: 'Subnet',
-          // biome-ignore lint/suspicious/noExplicitAny: Resource proxy allows deep chaining at runtime
-          spec: { forProvider: { vpcId: (vpc as any).status.atProvider.vpcId } },
+          spec: {
+            forProvider: {
+              vpcName: vpc.metadata.name,
+              namespace: vpc.metadata.namespace,
+              tags: { network: vpc.metadata.name },
+            },
+          },
         });
       }
     }
@@ -135,9 +140,11 @@ describe('runComposition', () => {
       apiVersion: 'ec2.aws.crossplane.io/v1beta1',
       kind: 'Subnet',
     });
-    expect(result.blockedResources[0]!.waitingFor).toEqual(
-      expect.arrayContaining([expect.stringContaining('vpc')]),
-    );
+    expect(result.diagnostics[0]!.pendingPaths).toHaveLength(3);
+    expect(result.blockedResources[0]!.waitingFor).toEqual([
+      'vpc.metadata.name',
+      'vpc.metadata.namespace',
+    ]);
   });
 
   it('resolves dependencies when observed state is available', () => {

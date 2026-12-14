@@ -131,7 +131,7 @@ export interface BlockedResource {
   apiVersion: string;
   /** The desired resource's kind. */
   kind: string;
-  /** Human-readable list of things this resource is waiting for. */
+  /** Distinct blockers in first-seen order, formatted for display. */
   waitingFor?: string[];
 }
 
