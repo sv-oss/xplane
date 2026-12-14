@@ -22,9 +22,11 @@ export function formatHeader(
   const fqdn = ref.namespace
     ? `${ref.kind}/${ref.name} (${ref.namespace})`
     : `${ref.kind}/${ref.name}`;
-  const readyState = snapshot.ready
-    ? chalk.green('Ready')
-    : chalk.yellow(snapshot.readyReason ?? 'NotReady');
+  const readyState = snapshot.deleting
+    ? chalk.yellow('Deleting')
+    : snapshot.ready
+      ? chalk.green('Ready')
+      : chalk.yellow(snapshot.readyReason ?? 'NotReady');
   const ts = obj.metadata?.creationTimestamp as unknown as string | Date | undefined;
   const age = ts ? formatAge(new Date(ts)) : '?';
   const throttled = snapshot.updatesThrottled ? `  ${chalk.yellow('⚠ Updates Throttled')}` : '';

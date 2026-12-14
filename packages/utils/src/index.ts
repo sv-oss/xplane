@@ -20,6 +20,7 @@ export type {
   BlockedResource,
   EmittedResource,
   KubernetesEvent,
+  ResourceIdentity,
   ResourceRef,
   XplaneStatus,
   XrEvent,
@@ -29,5 +30,6 @@ export type {
 export {
   type CreateXrWatcherOptions,
   createXrWatcher,
+  XrDeletedError,
   type XrWatcher,
 } from './watcher/xr-watcher.js';

@@ -33,6 +33,9 @@ export interface EmittedResource {
   ready: boolean;
 }
 
+/** Resource identity in `status.xplane.deletingResources` or `deletedResources`. */
+export type ResourceIdentity = Omit<EmittedResource, 'ready'>;
+
 /** A blocked resource entry as published in `status.xplane.blockedResources`. */
 export interface BlockedResource {
   apiVersion: string;
@@ -50,6 +53,8 @@ export interface BlockedResource {
 export interface XplaneStatus {
   emittedResources: EmittedResource[];
   blockedResources: BlockedResource[];
+  deletingResources?: ResourceIdentity[];
+  deletedResources?: ResourceIdentity[];
 }
 
 /** A `spec.resourceRefs` / `status.resourceRefs` entry on a Crossplane XR. */
@@ -63,8 +68,10 @@ export interface ResourceRef {
 export interface XrSnapshot {
   /** The full XR object from the API server. */
   object: KubernetesObject;
-  /** True when `Ready=True`, available generations match, and optional `status.xplane` reports no blocked or unready resources. */
+  /** True when not deleting, `Ready=True`, available generations match, and optional `status.xplane` reports no blocked or unready resources. */
   ready: boolean;
+  /** True when the XR has a deletion timestamp. */
+  deleting?: boolean;
   /** Reason of the `Ready` condition, if any. */
   readyReason?: string;
   /** Message of the `Ready` condition, if any. */
@@ -96,5 +103,6 @@ export type XrEvent =
   | { type: 'snapshot'; snapshot: XrSnapshot }
   | { type: 'k8s-event'; event: KubernetesEvent }
   | { type: 'ready'; snapshot: XrSnapshot }
+  | { type: 'deleted' }
   | { type: 'error'; error: Error }
   | { type: 'end' };

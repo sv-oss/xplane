@@ -1,5 +1,7 @@
 import chalk from 'chalk';
 import { createLogUpdate } from 'log-update';
+import sliceAnsi from 'slice-ansi';
+import stringWidth from 'string-width';
 import { buildTree, type ResourceTree, type TreeNode } from '../watcher/tree.js';
 import type { KubernetesEvent, XrEvent, XrRef, XrSnapshot } from '../watcher/types.js';
 import type { XrWatcher } from '../watcher/xr-watcher.js';
@@ -7,8 +9,8 @@ import { formatHeader, formatProgress, statusGlyph } from './format.js';
 
 export interface TtyRendererOptions {
   ref: XrRef;
-  /** Destination stream. Defaults to `process.stdout`. */
-  out?: NodeJS.WriteStream;
+  /** Destination stream. Missing terminal dimensions default to 80 columns and 24 rows. */
+  out?: NodeJS.WritableStream & Partial<Pick<NodeJS.WriteStream, 'rows' | 'columns'>>;
   /** Maximum number of recent Kubernetes events shown in the tail. Defaults to 5. */
   eventTailSize?: number;
   /** Allows callers (and tests) to provide a custom `log-update` instance. */
@@ -26,32 +28,53 @@ export async function renderTTY(watcher: XrWatcher, opts: TtyRendererOptions): P
   const events: KubernetesEvent[] = [];
   let snapshot: XrSnapshot | undefined;
   let lastError: Error | undefined;
+  let deleted = false;
+  let previousHeight: number | undefined;
 
   const repaint = () => {
-    logger(renderFrame(opts.ref, snapshot, events, lastError, out.rows, out.columns));
+    const frame = deleted
+      ? `${chalk.bold(`${opts.ref.kind}/${opts.ref.name}`)} ${chalk.green('Deleted')}`
+      : renderFrame(opts.ref, snapshot, events, lastError, out.rows, out.columns);
+    const height = frame ? frame.split('\n').length : 0;
+    // Incremental patches do not shift unchanged suffix rows when the height changes.
+    if (previousHeight !== undefined && previousHeight !== height) logger.clear();
+    logger(frame);
+    previousHeight = height;
   };
-  repaint();
+  const onResize = () => {
+    logger.clear();
+    previousHeight = undefined;
+    repaint();
+  };
+  out.on('resize', onResize);
 
-  for await (const ev of watcher as AsyncIterable<XrEvent>) {
-    if (ev.type === 'snapshot') {
-      snapshot = ev.snapshot;
-      repaint();
-    } else if (ev.type === 'k8s-event') {
-      events.push(ev.event);
-      if (events.length > tailSize) events.splice(0, events.length - tailSize);
-      repaint();
-    } else if (ev.type === 'error') {
-      lastError = ev.error;
-      repaint();
-    } else if (ev.type === 'ready') {
-      snapshot = ev.snapshot;
-      repaint();
-    } else if (ev.type === 'end') {
-      logger.done();
-      return;
+  try {
+    repaint();
+    for await (const ev of watcher as AsyncIterable<XrEvent>) {
+      if (ev.type === 'snapshot') {
+        snapshot = ev.snapshot;
+        repaint();
+      } else if (ev.type === 'k8s-event') {
+        events.push(ev.event);
+        if (events.length > tailSize) events.splice(0, events.length - tailSize);
+        repaint();
+      } else if (ev.type === 'error') {
+        lastError = ev.error;
+        repaint();
+      } else if (ev.type === 'ready') {
+        snapshot = ev.snapshot;
+        repaint();
+      } else if (ev.type === 'deleted') {
+        deleted = true;
+        repaint();
+      } else {
+        return;
+      }
     }
+  } finally {
+    out.off('resize', onResize);
+    logger.done();
   }
-  logger.done();
 }
 
 function renderFrame(
@@ -66,17 +89,25 @@ function renderFrame(
   if (snapshot) {
     lines.push(formatHeader(snapshot, ref));
     const tree = buildTree(snapshot);
-    if (tree.stats.total > 0) {
+    if (snapshot.deleting) {
+      const deleting = snapshot.xplane?.deletingResources?.length ?? 0;
+      const deleted = snapshot.xplane?.deletedResources?.length ?? 0;
+      lines.push(
+        `  ${tree.stats.total} resources remaining${deleting || deleted ? ` · ${deleting} deleting · ${deleted} deleted` : ''}`,
+      );
+    } else if (tree.stats.total > 0) {
       lines.push(
         `  ${formatProgress(tree.stats.ready, tree.stats.total, tree.stats.blocked)}  ${chalk.dim(`(source: ${tree.source})`)}`,
       );
     }
-    if (snapshot.readyMessage) {
+    if (snapshot.readyMessage && !snapshot.deleting) {
       lines.push(chalk.dim(`  ${snapshot.readyMessage}`));
     }
     if (tree.roots.length > 0) {
       lines.push('');
-      lines.push(chalk.bold('Resources'));
+      lines.push(
+        chalk.bold(snapshot.deleting ? 'Remaining resources and deletion history' : 'Resources'),
+      );
       renderTreeLines(tree, lines);
     }
   } else {
@@ -96,62 +127,33 @@ function renderFrame(
     for (const e of events) eventLines.push(`  ${formatEventLine(e)}`);
   }
 
-  // When the terminal height is known, ensure the snapshot header + tree are
-  // always visible by trimming the event tail (oldest first) to whatever rows
-  // remain after reserving space for the snapshot block and error footer.
-  if (rows && rows > 0 && eventLines.length > 0) {
-    const reserved = lines.length + errLines.length;
-    const available = rows - reserved;
-    if (available <= 2) {
-      // No room for events at all — drop them entirely.
-      eventLines.length = 0;
-    } else if (eventLines.length > available) {
-      // Keep the heading + blank line, drop the oldest events to fit.
-      const keep = available - 2;
-      const kept = eventLines.slice(eventLines.length - keep);
-      eventLines.length = 0;
-      eventLines.push('', chalk.bold('Recent events'), ...kept);
-    }
+  // log-update appends a newline and clips oversized frames from the top.
+  const height = Math.max(0, (rows ?? 24) - 1);
+  const width = columns ?? 80;
+  if (height === 0 || width <= 0) return '';
+
+  const body = lines.flatMap((line) => line.split(/\r?\n/));
+  const footer = errLines.flatMap((line) => line.split(/\r?\n/)).slice(-height);
+  const bodyRows = height - footer.length;
+  if (body.length > bodyRows) {
+    const keep = Math.max(0, bodyRows - 1);
+    const hidden = body.length - keep;
+    body.splice(keep);
+    if (bodyRows > 0) body.push(chalk.dim(`  … ${hidden} more lines (enlarge terminal)`));
   }
 
-  const all = [...lines, ...eventLines, ...errLines];
-  if (columns && columns > 0) {
-    for (let i = 0; i < all.length; i++) {
-      const line = all[i] as string;
-      if (visibleWidth(line) > columns) all[i] = truncateAnsi(line, columns);
-    }
+  const tail = eventLines.flatMap((line) => line.split(/\r?\n/));
+  const available = height - body.length - footer.length;
+  if (available <= 2) {
+    tail.length = 0;
+  } else if (tail.length > available) {
+    const kept = tail.slice(-(available - 2));
+    tail.splice(0, tail.length, '', chalk.bold('Recent events'), ...kept);
   }
-  return all.join('\n');
-}
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences require ESC (0x1B).
-const ANSI_RE = /\u001b\[[0-9;]*m/g;
-
-function visibleWidth(s: string): number {
-  return s.replace(ANSI_RE, '').length;
-}
-
-/** Truncate a string with embedded ANSI escapes to `maxVisible` visible chars,
- * appending an ellipsis and a reset code. */
-function truncateAnsi(s: string, maxVisible: number): string {
-  if (maxVisible <= 1) return '\u2026';
-  let visible = 0;
-  let out = '';
-  const limit = maxVisible - 1;
-  let i = 0;
-  while (i < s.length && visible < limit) {
-    ANSI_RE.lastIndex = i;
-    const m = ANSI_RE.exec(s);
-    if (m && m.index === i) {
-      out += m[0];
-      i = m.index + m[0].length;
-      continue;
-    }
-    out += s[i];
-    visible++;
-    i++;
-  }
-  return `${out}\u2026\u001b[0m`;
+  return [...body, ...tail, ...footer]
+    .map((line) => (stringWidth(line) > width ? `${sliceAnsi(line, 0, width - 1)}…` : line))
+    .join('\n');
 }
 
 function renderTreeLines(tree: ResourceTree, out: string[]): void {
@@ -169,7 +171,14 @@ function renderNode(node: TreeNode, prefix: string, isLast: boolean, out: string
     node.waitingFor && node.waitingFor.length > 0
       ? chalk.dim(`  waiting for ${node.waitingFor.join(', ')}`)
       : '';
-  out.push(`${prefix}${branch}${statusGlyph(state)} ${node.label}${meta}${nameDetail}${waiting}`);
+  const label = `${node.label}${meta}${nameDetail}`;
+  const display = node.deleted
+    ? `${chalk.dim(chalk.strikethrough(label))} ${chalk.dim('(deleted)')}`
+    : node.deleting
+      ? `${chalk.yellow(label)} ${chalk.yellow('(deleting)')}`
+      : `${label}${waiting}`;
+  const glyph = node.deleted ? chalk.dim('✔') : statusGlyph(state);
+  out.push(`${prefix}${branch}${glyph} ${display}`);
   const childPrefix = prefix + (prefix === '' ? '  ' : isLast ? '   ' : '│  ');
   for (let i = 0; i < node.children.length; i++) {
     renderNode(node.children[i] as TreeNode, childPrefix, i === node.children.length - 1, out);

@@ -83,7 +83,7 @@ export async function renderCI(watcher: XrWatcher, opts: CiRendererOptions): Pro
       idleHeartbeats += 1;
       const expand = snapshotEvery > 0 && idleHeartbeats % snapshotEvery === 0;
       const ts = stamp();
-      const counts = formatCounts(prev.readyCount, prev.total, prev.blockedCount);
+      const counts = formatCounts(prev);
       const headline = `${chalk.dim(ts)} ${chalk.dim('→')} ${counts} ${chalk.dim('(no change)')}`;
       if (!expand) {
         emit(headline);
@@ -125,6 +125,10 @@ export async function renderCI(watcher: XrWatcher, opts: CiRendererOptions): Pro
         emit(
           `${chalk.dim(stamp())} ${chalk.green('✔')} ${opts.ref.kind}/${opts.ref.name} ${chalk.green('is Ready')}`,
         );
+      } else if (ev.type === 'deleted') {
+        emit(
+          `${chalk.dim(stamp())} ${chalk.green('✔')} ${opts.ref.kind}/${opts.ref.name} ${chalk.green('Deleted')}`,
+        );
       } else if (ev.type === 'error') {
         emit(`${chalk.dim(stamp())} ${chalk.red('error:')} ${ev.error.message}`);
       } else if (ev.type === 'end') {
@@ -138,6 +142,9 @@ export async function renderCI(watcher: XrWatcher, opts: CiRendererOptions): Pro
 }
 
 interface SnapshotSummary {
+  deleting: boolean;
+  deletingPaths: Set<string>;
+  deletedPaths: Set<string>;
   reason: string | undefined;
   readyCount: number;
   blockedCount: number;
@@ -154,14 +161,23 @@ function summarise(snapshot: XrSnapshot): SnapshotSummary {
   const blocked = new Map<string, string[]>();
   if (x) {
     for (const r of x.emittedResources) {
-      if (r.ready) ready.add(r.nodePath);
+      if (r.ready && !snapshot.deleting) ready.add(r.nodePath);
       else unready.push(r.nodePath);
     }
-    for (const b of x.blockedResources) blocked.set(b.nodePath, b.waitingFor ?? []);
+    if (!snapshot.deleting) {
+      for (const b of x.blockedResources) blocked.set(b.nodePath, b.waitingFor ?? []);
+    }
+  } else if (snapshot.deleting) {
+    unready.push(...snapshot.resourceRefs.map((r) => r.name));
   }
   return {
-    reason: snapshot.readyReason ?? (snapshot.ready ? 'Available' : undefined),
-    readyCount: ready.size || (snapshot.ready ? 1 : 0),
+    deleting: snapshot.deleting === true,
+    deletingPaths: new Set(snapshot.deleting ? x?.deletingResources?.map((r) => r.nodePath) : []),
+    deletedPaths: new Set(snapshot.deleting ? x?.deletedResources?.map((r) => r.nodePath) : []),
+    reason: snapshot.deleting
+      ? 'Deleting'
+      : (snapshot.readyReason ?? (snapshot.ready ? 'Available' : undefined)),
+    readyCount: snapshot.deleting ? 0 : ready.size || (snapshot.ready ? 1 : 0),
     blockedCount: blocked.size,
     total: x?.emittedResources.length ?? snapshot.resourceRefs.length,
     ready,
@@ -173,8 +189,20 @@ function summarise(snapshot: XrSnapshot): SnapshotSummary {
 function renderPendingBlock(s: SnapshotSummary): string[] {
   const lines: string[] = [];
   if (s.unready.length > 0) {
-    lines.push(chalk.dim('   unready:'));
-    for (const path of s.unready) lines.push(`   ${chalk.dim('⏳')} ${path}`);
+    lines.push(chalk.dim(s.deleting ? '   remaining:' : '   unready:'));
+    for (const path of s.unready) {
+      lines.push(
+        `   ${chalk.dim('⏳')} ${path}${s.deletingPaths.has(path) ? chalk.yellow(' (deleting)') : ''}`,
+      );
+    }
+  }
+  if (s.deletedPaths.size > 0) {
+    lines.push(chalk.dim('   deleted:'));
+    for (const path of s.deletedPaths) {
+      lines.push(
+        `   ${chalk.dim('✔')} ${chalk.dim(chalk.strikethrough(path))} ${chalk.dim('(deleted)')}`,
+      );
+    }
   }
   if (s.blocked.size > 0) {
     lines.push(chalk.dim('   blocked:'));
@@ -194,13 +222,14 @@ function renderFullSnapshot(
   const lines: string[] = [];
   const reason = s.reason ?? 'Pending';
   const target = `${ref.kind}/${ref.name}${ref.namespace ? ` (${ref.namespace})` : ''}`;
-  const counts = formatCounts(s.readyCount, s.total, s.blockedCount);
+  const counts = formatCounts(s);
   lines.push(
     `${chalk.dim(ts)} ${chalk.bold(target)} ${chalk.dim('·')} ${reason} ${chalk.dim('·')} ${counts}`,
   );
   if (snapshot.updatesThrottled) {
     lines.push(`   ${chalk.yellow('⚠ Updates Throttled')}`);
   }
+  if (s.deleting) lines.push(...renderPendingBlock(s));
   if (s.blocked.size > 0) {
     lines.push(chalk.dim('   blocked:'));
     for (const [path, waiting] of s.blocked) {
@@ -214,6 +243,17 @@ function renderDelta(prev: SnapshotSummary, next: SnapshotSummary, ts: string): 
   const becameReady: string[] = [];
   const becameBlocked: string[] = [];
   const waitingChanged: string[] = [];
+  const removed = new Set(
+    prev.deleting && next.deleting
+      ? prev.unready.filter((path) => !next.unready.includes(path))
+      : [],
+  );
+  for (const path of next.deletedPaths) {
+    if (!prev.deletedPaths.has(path)) removed.add(path);
+  }
+  const lifecycleChanged =
+    !samePaths(prev.deletingPaths, next.deletingPaths) ||
+    !samePaths(prev.deletedPaths, next.deletedPaths);
 
   for (const path of next.ready) if (!prev.ready.has(path)) becameReady.push(path);
   for (const [path, waiting] of next.blocked) {
@@ -225,7 +265,7 @@ function renderDelta(prev: SnapshotSummary, next: SnapshotSummary, ts: string): 
       if (a !== b) waitingChanged.push(path);
     }
   }
-  const reasonChanged = next.reason !== prev.reason;
+  const reasonChanged = next.reason !== prev.reason || next.deleting !== prev.deleting;
   const totalsChanged =
     next.readyCount !== prev.readyCount ||
     next.blockedCount !== prev.blockedCount ||
@@ -235,6 +275,8 @@ function renderDelta(prev: SnapshotSummary, next: SnapshotSummary, ts: string): 
     becameReady.length === 0 &&
     becameBlocked.length === 0 &&
     waitingChanged.length === 0 &&
+    removed.size === 0 &&
+    !lifecycleChanged &&
     !reasonChanged &&
     !totalsChanged
   ) {
@@ -243,6 +285,9 @@ function renderDelta(prev: SnapshotSummary, next: SnapshotSummary, ts: string): 
 
   const lines: string[] = [];
   const tsd = chalk.dim(ts);
+  for (const path of removed) {
+    lines.push(`${tsd} ${chalk.green('-')} ${chalk.strikethrough(path)} deleted`);
+  }
   for (const path of becameReady) lines.push(`${tsd} ${chalk.green('+')} ${path}`);
   for (const path of becameBlocked) {
     const waiting = next.blocked.get(path) ?? [];
@@ -257,13 +302,22 @@ function renderDelta(prev: SnapshotSummary, next: SnapshotSummary, ts: string): 
       `${tsd} ${chalk.yellow('~')} reason: ${chalk.dim(prev.reason ?? '?')} → ${next.reason}`,
     );
   }
-  lines.push(
-    `${tsd} ${chalk.dim('→')} ${formatCounts(next.readyCount, next.total, next.blockedCount)}`,
-  );
+  lines.push(`${tsd} ${chalk.dim('→')} ${formatCounts(next)}`);
+  if (next.deleting) lines.push(...renderPendingBlock(next));
   return lines.join('\n');
 }
 
-function formatCounts(ready: number, total: number, blocked: number): string {
+function samePaths(a: Set<string>, b: Set<string>): boolean {
+  return a.size === b.size && [...a].every((path) => b.has(path));
+}
+
+function formatCounts(s: SnapshotSummary): string {
+  const { readyCount: ready, total, blockedCount: blocked } = s;
+  if (s.deleting) {
+    const deleting = s.deletingPaths.size;
+    const deleted = s.deletedPaths.size;
+    return `${total} resources remaining${deleting || deleted ? ` · ${deleting} deleting · ${deleted} deleted` : ''}`;
+  }
   const unready = Math.max(0, total - ready);
   const grand = total + blocked;
   const pct = grand > 0 ? Math.round((ready / grand) * 100) : 0;

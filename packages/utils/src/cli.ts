@@ -14,7 +14,7 @@ const { version } = require('../package.json') as { version: string };
 const watch = defineCommand({
   meta: {
     name: 'watch',
-    description: 'Subscribe to a Crossplane XR and block until it becomes Ready',
+    description: 'Watch a Crossplane XR until Ready, or until a deleting XR disappears',
   },
   args: {
     target: {
@@ -31,7 +31,7 @@ const watch = defineCommand({
     context: { type: 'string', description: 'Override the active kubeconfig context' },
     timeout: {
       type: 'string',
-      description: 'Maximum time to wait for Ready, e.g. "30s", "5m", "1h"',
+      description: 'Maximum time to wait for readiness or deletion, e.g. "30s", "5m", "1h"',
     },
     mode: { type: 'string', description: 'Force renderer mode: "tty" or "ci" (default: auto)' },
     'no-events': {

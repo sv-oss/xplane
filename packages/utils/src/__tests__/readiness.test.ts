@@ -12,6 +12,36 @@ function obj(status: unknown): KubernetesObject {
 }
 
 describe('buildSnapshot', () => {
+  it('parses deletion lifecycle identities while tolerating older and malformed optional payloads', () => {
+    const entries = [
+      {
+        apiVersion: 'a/v1',
+        kind: 'A',
+        nodePath: 'App',
+        name: 'app',
+        namespace: 'team-a',
+        ready: true,
+      },
+      { nodePath: 'Network' },
+      null,
+      'bad',
+      { kind: 'MissingPath' },
+    ];
+    const s = buildSnapshot(
+      obj({ xplane: { deletingResources: entries, deletedResources: entries } }),
+    );
+    const parsed = [
+      { apiVersion: 'a/v1', kind: 'A', nodePath: 'App', name: 'app', namespace: 'team-a' },
+      { apiVersion: '', kind: '', nodePath: 'Network' },
+    ];
+    expect(s.xplane?.deletingResources).toEqual(parsed);
+    expect(s.xplane?.deletedResources).toEqual(parsed);
+    const legacy = buildSnapshot(
+      obj({ xplane: { deletingResources: 'bad', deletedResources: null } }),
+    );
+    expect(legacy.xplane).toEqual({ emittedResources: [], blockedResources: [] });
+  });
+
   it('returns notReady when status is missing', () => {
     const s = buildSnapshot({
       apiVersion: 'v1',
@@ -32,6 +62,25 @@ describe('buildSnapshot', () => {
     expect(s.ready).toBe(true);
     expect(s.readyReason).toBe('Available');
     expect(s.readyMessage).toBe('all good');
+  });
+
+  it.each([
+    undefined,
+    { emittedResources: [], blockedResources: [] },
+    { emittedResources: [{ nodePath: 'VPC', ready: true }], blockedResources: [] },
+  ])('never reports a deleting XR as ready with xplane status %j', (xplane) => {
+    const object = obj({
+      conditions: [{ type: 'Ready', status: 'True', reason: 'Available' }],
+      xplane,
+    });
+    object.metadata = { name: 'foo', deletionTimestamp: new Date() };
+    const snapshot = buildSnapshot(object);
+    expect(snapshot.deleting).toBe(true);
+    expect(snapshot.ready).toBe(false);
+    expect(snapshot.readyReason).toBe('Available');
+    expect(snapshot.xplane?.emittedResources ?? []).toHaveLength(
+      xplane?.emittedResources.length ?? 0,
+    );
   });
 
   it('ignores non-Ready conditions', () => {
