@@ -210,7 +210,7 @@ describe('buildSnapshot', () => {
               kind: 'Sub',
               nodePath: 'X',
               name: 'sub-x',
-              waitingFor: ['vpc.id', 1],
+              waitingFor: ['vpc.id', 1, 'vpc.name', 'vpc.id'],
             },
             { apiVersion: 'aws/v1', kind: 'Sub', nodePath: 'Y' },
             { apiVersion: 'aws/v1', kind: 'NoPath' },
@@ -228,7 +228,13 @@ describe('buildSnapshot', () => {
       ready: true,
     });
     expect(s.xplane?.blockedResources).toEqual([
-      { apiVersion: 'aws/v1', kind: 'Sub', nodePath: 'X', name: 'sub-x', waitingFor: ['vpc.id'] },
+      {
+        apiVersion: 'aws/v1',
+        kind: 'Sub',
+        nodePath: 'X',
+        name: 'sub-x',
+        waitingFor: ['vpc.id', 'vpc.name'],
+      },
       { apiVersion: 'aws/v1', kind: 'Sub', nodePath: 'Y' },
     ]);
   });

@@ -173,7 +173,7 @@ function describeWaitingFor(
       }
     }
   }
-  return out.length > 0 ? out : undefined;
+  return out.length > 0 ? [...new Set(out)] : undefined;
 }
 
 function extractMetadataName(doc: Record<string, unknown>): string | undefined {
