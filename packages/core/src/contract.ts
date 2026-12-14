@@ -31,6 +31,8 @@ export interface CompositionInput {
  * Fully serializable — no class instances, proxies, or internal state.
  */
 export interface CompositionResult {
+  /** Present during XR teardown; remove these keys from incoming desired state. */
+  deletion?: DeletionResult;
   /** Resources to emit to Crossplane as desired composed resources. */
   resources: DesiredResource[];
   /**
@@ -58,6 +60,11 @@ export interface CompositionResult {
    * `usageOptions.includeInXplaneStatus`.
    */
   usageStatusVisible: boolean;
+}
+
+export interface DeletionResult {
+  /** Logical resource keys that must not remain desired, including never-created resources. */
+  removeResources: string[];
 }
 
 /** A desired composed resource ready for emission. */

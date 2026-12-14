@@ -144,7 +144,7 @@ const SERVER_MANAGED_METADATA = new Set([
   'selfLink',
 ]);
 
-function stripServerFields(doc: Record<string, unknown>): Record<string, unknown> {
+export function stripServerFields(doc: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = { ...doc };
 
   // Remove top-level status — it is managed by the controller, not desired state

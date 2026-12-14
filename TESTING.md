@@ -290,6 +290,37 @@ result.emitted.resourceCountIs('ec2.aws.crossplane.io/v1beta1', 'VPC', 1);
 result.blocked.resourceCountIs('ec2.aws.crossplane.io/v1beta1', 'Subnet', 1);
 ```
 
+### Testing Reverse-Order Deletion
+
+Set `xr.metadata.deletionTimestamp` to exercise the same automatic teardown path
+as the function runtime. For a composition declaring `subnet -> vpc`:
+
+```ts
+const result = Simulator.synthesize(MyComposition, {
+  xr: {
+    metadata: { deletionTimestamp: '2026-12-11T00:00:00Z' },
+    spec: { region: 'us-east-1' },
+  },
+})
+  .withObserved([
+    { apiVersion: 'ec2.aws.crossplane.io/v1beta1', kind: 'VPC', metadata: { name: 'vpc' } },
+    { apiVersion: 'ec2.aws.crossplane.io/v1beta1', kind: 'Subnet', metadata: { name: 'subnet' } },
+  ])
+  .run();
+
+result.emitted.resourceCountIs('ec2.aws.crossplane.io/v1beta1', 'VPC', 1);
+result.emitted.resourceCountIs('ec2.aws.crossplane.io/v1beta1', 'Subnet', 0);
+```
+
+In the simulator, observed `metadata.name` matches the resource's logical name.
+`Simulator.synthesize` makes `.withObserved()` and `.withExisting()` data available
+during construction, including for dependencies selected via `getObserved()`.
+The simulator treats omitted external lookups as confirmed misses.
+Repeat with the Subnet carrying its own deletion timestamp: the VPC must still
+be emitted. Only after removing the Subnet from observed state should the VPC
+also be omitted. Simulation does not execute Kubernetes deletes or prove
+provider-side cleanup; use controller-level tests for those guarantees.
+
 ### Simulation with `fromComposition`
 
 ```ts

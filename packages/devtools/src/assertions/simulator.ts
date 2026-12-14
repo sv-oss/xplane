@@ -9,10 +9,7 @@ import {
   type EmittedResource,
   evaluateReadiness,
   getDesiredDocument,
-  getExternalRef,
   getResourceRef,
-  hasUnresolvedLabels,
-  isExternal,
   type KubernetesResource,
   runPipeline,
   tokenRegistryStorage,
@@ -37,6 +34,11 @@ export interface SimulationResult {
   isReady(resourceName: string): boolean;
 }
 
+type CompositionFactory = (
+  existing: CompositionContext['requiredResources'],
+  observed: CompositionContext['observedComposed'],
+) => Composition;
+
 /**
  * Simulates the full rendering pipeline including observed state injection,
  * edge resolution, and sequencing — mimicking what `@xplane/function` does at runtime.
@@ -54,15 +56,11 @@ export interface SimulationResult {
  */
 export class Simulator {
   private _composition: Composition | null;
-  private _factory: ((existing: Map<string, Record<string, unknown>[]>) => Composition) | null;
+  private _factory: CompositionFactory | null;
   private _observed: Record<string, unknown>[] = [];
   private _existing: Map<string, Record<string, unknown>[]> = new Map();
 
-  private constructor(
-    compositionOrFactory:
-      | Composition
-      | ((existing: Map<string, Record<string, unknown>[]>) => Composition),
-  ) {
+  private constructor(compositionOrFactory: Composition | CompositionFactory) {
     if (typeof compositionOrFactory === 'function') {
       this._composition = null;
       this._factory = compositionOrFactory;
@@ -87,15 +85,14 @@ export class Simulator {
       pipelineContext.set('apiextensions.crossplane.io/environment', options.environment);
     }
 
-    const factory = (existing: Map<string, Record<string, unknown>[]>) => {
+    const factory: CompositionFactory = (existing, observedComposed) => {
       const graph = new DependencyGraph();
       const collector = new EdgeCollector();
-      const requiredResources = new Map<string, Record<string, unknown>[]>(existing);
       const ctx: CompositionContext = {
         xr,
         pipelineContext,
-        requiredResources,
-        observedComposed: new Map(),
+        requiredResources: existing,
+        observedComposed,
         graph,
         collector,
       };
@@ -148,9 +145,6 @@ export class Simulator {
    * Run the simulation: inject observed state, resolve edges, determine sequencing.
    */
   run(): SimulationResult {
-    // Instantiate composition now so that withExisting data is available for pre-hydration
-    const composition = this._factory ? this._factory(this._existing) : this._composition!;
-
     // Build observed map keyed by construct path (Composition/<name>)
     const observedComposed = new Map<string, Record<string, unknown>>();
     for (const obs of this._observed) {
@@ -163,27 +157,21 @@ export class Simulator {
 
     // Build observedRequired from withExisting
     const observedRequired = new Map<string, Record<string, unknown>[]>(this._existing);
+    const composition = this._factory
+      ? this._factory(observedRequired, observedComposed)
+      : this._composition!;
 
     // Run the pipeline
     const result = runPipeline({
       composition,
       observedComposed,
       observedRequired,
+      externalLookupsComplete: true,
     });
 
     // Check for missing existing resources
     const conditions: SimulationResult['conditions'] = [];
-    for (const resource of result.resources) {
-      if (!isExternal(resource)) continue;
-      const ref = getExternalRef(resource);
-      if (!ref) continue;
-      // Mirror runtime: unresolved selectors are never requested from the
-      // cluster, so they must not be reported as missing.
-      if (ref.selector === 'labels') {
-        if (!ref.matchLabels || hasUnresolvedLabels(ref.matchLabels)) continue;
-      } else if (typeof ref.name !== 'string' || ref.name.startsWith('__pending__')) {
-        continue;
-      }
+    for (const ref of result.deletion ? [] : result.externalResources) {
       if (!observedRequired.has(ref.refKey)) {
         const label =
           ref.selector === 'labels'

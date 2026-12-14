@@ -3,18 +3,11 @@ import type {
   CompositionInput,
   CompositionResult,
   DesiredResource,
-  ExternalResourceRequest,
 } from './contract.js';
 import type { Composition } from './core/composition.js';
 import type { CompositionContext } from './core/context.js';
 import { compositionStorage } from './core/context.js';
-import {
-  getDesiredDocument,
-  getExternalRef,
-  getResourceRef,
-  hasUnresolvedLabels,
-  isExternal,
-} from './core/resource.js';
+import { getDesiredDocument, getResourceRef, isExternal } from './core/resource.js';
 import { runPipeline } from './pipeline/index.js';
 import { DEFAULT_CHECKS, evaluateReadiness } from './readiness/index.js';
 import { DependencyGraph, EdgeCollector } from './tracking/index.js';
@@ -27,8 +20,8 @@ import { createTokenRegistry, tokenRegistryStorage } from './tracking/token-regi
  * with the runtime. It handles:
  * 1. Setting up internal context (DependencyGraph, EdgeCollector, ALS)
  * 2. Instantiating the Composition class
- * 3. Running the full pipeline (hydrate → resolve → sequence → diagnose → emit)
- * 4. Evaluating readiness per resource
+ * 3. Running the live rendering pipeline or automatic XR teardown
+ * 4. Evaluating readiness per live resource
  * 5. Returning a fully serializable CompositionResult
  *
  * The runtime never needs to access framework internals — everything it needs
@@ -95,36 +88,6 @@ export function runComposition<TSpec, TStatus, TContext extends object>(
     };
   });
 
-  const externalResources: ExternalResourceRequest[] = [];
-  for (const resource of state.resources) {
-    if (!isExternal(resource)) continue;
-    const ref = getExternalRef(resource);
-    if (!ref) continue;
-
-    if (ref.selector === 'labels') {
-      if (!ref.matchLabels || hasUnresolvedLabels(ref.matchLabels)) continue;
-      externalResources.push({
-        selector: 'labels',
-        refKey: ref.refKey,
-        apiVersion: ref.apiVersion,
-        kind: ref.kind,
-        matchLabels: ref.matchLabels,
-        ...(ref.namespace ? { namespace: ref.namespace } : {}),
-      });
-    } else {
-      if (typeof ref.name !== 'string') continue;
-      if (ref.name.startsWith('__pending__')) continue;
-      externalResources.push({
-        selector: 'name',
-        refKey: ref.refKey,
-        apiVersion: ref.apiVersion,
-        kind: ref.kind,
-        name: ref.name,
-        ...(ref.namespace ? { namespace: ref.namespace } : {}),
-      });
-    }
-  }
-
   // Collect blocked resource info so the handler can preserve observed state
   // in desired (preventing accidental deletion), prevent premature XR readiness,
   // and surface a structured `status.xplane.blockedResources` entry on the XR.
@@ -153,9 +116,10 @@ export function runComposition<TSpec, TStatus, TContext extends object>(
   }
 
   return {
+    ...(state.deletion ? { deletion: state.deletion } : {}),
     resources,
     blockedResources,
-    externalResources,
+    externalResources: state.externalResources,
     xrStatus: state.xrStatusPatches,
     diagnostics: state.diagnostics,
     emitXplaneStatus: composition.emitXplaneStatus === true,

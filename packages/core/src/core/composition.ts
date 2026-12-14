@@ -79,8 +79,13 @@ export class Composition<
 
   /**
    * When `true`, the runtime injects a structured `status.xplane` payload on
-   * the XR containing `emittedResources` and `blockedResources`. Defaults to
-   * `false` because writing this field requires the XRD's `openAPIV3Schema`
+   * the XR containing `emittedResources` and `blockedResources`.
+   * During deletion, emittedResources lists all still-observed resources,
+   * including terminating ones, with ready: false.
+   * deletingResources identifies requested/started deletes; deletedResources
+   * retains disappeared resource identities until the XR itself disappears.
+   *
+   * Defaults to `false` because writing this field requires the XRD's `openAPIV3Schema`
    * to declare `status.xplane` (or `status` to allow unknown fields) — typed
    * patches will otherwise be rejected by Crossplane.
    *
