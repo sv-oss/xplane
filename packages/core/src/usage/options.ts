@@ -100,6 +100,8 @@ export function isSyntheticUsageDoc(doc: Record<string, unknown>): boolean {
   const annotations = (metadata as Record<string, unknown>).annotations;
   if (!annotations || typeof annotations !== 'object') return false;
   return (
-    (annotations as Record<string, unknown>)[SYNTHETIC_ANNOTATION_KEY] === SYNTHETIC_USAGE_VALUE
+    (annotations as Record<string, unknown>)[SYNTHETIC_ANNOTATION_KEY] === SYNTHETIC_USAGE_VALUE &&
+    doc.apiVersion === USAGE_API_VERSION &&
+    (doc.kind === 'Usage' || doc.kind === 'ClusterUsage')
   );
 }

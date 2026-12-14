@@ -75,7 +75,7 @@ describe('Simulator.run', () => {
         super();
         const database = new Resource(this, 'database', { apiVersion: 'v1', kind: 'ConfigMap' });
         const app = new Resource(this, 'app', { apiVersion: 'v1', kind: 'ConfigMap' });
-        app.node.addDependency(database);
+        if (app.getObserved('metadata.deletionTimestamp')) app.node.addDependency(database);
         app.node.addDependency(Resource.fromExistingByName(this, 'v1', 'Secret', 'credentials'));
       }
     }

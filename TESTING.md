@@ -313,6 +313,9 @@ result.emitted.resourceCountIs('ec2.aws.crossplane.io/v1beta1', 'Subnet', 0);
 ```
 
 In the simulator, observed `metadata.name` matches the resource's logical name.
+`Simulator.synthesize` makes `.withObserved()` and `.withExisting()` data available
+during construction, including for dependencies selected via `getObserved()`.
+The simulator treats omitted external lookups as confirmed misses.
 Repeat with the Subnet carrying its own deletion timestamp: the VPC must still
 be emitted. Only after removing the Subnet from observed state should the VPC
 also be omitted. Simulation does not execute Kubernetes deletes or prove

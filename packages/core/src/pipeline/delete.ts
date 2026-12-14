@@ -1,6 +1,6 @@
 import { getResourceRef, isExternal } from '../core/resource.js';
 import { collectDependencyPairs, DependencyGraph } from '../tracking/dependency-graph.js';
-import { isSyntheticUsageDoc, USAGE_API_VERSION } from '../usage/options.js';
+import { isSyntheticUsageDoc } from '../usage/options.js';
 import { stripServerFields } from './emit.js';
 import type { EmittedResource, PipelineState } from './types.js';
 
@@ -11,14 +11,20 @@ interface Metadata {
 }
 
 /** Retain dependencies until their observed dependents have actually disappeared. */
-export function deleteResources(state: PipelineState): PipelineState {
+export function deleteResources(state: PipelineState, pending: boolean): PipelineState {
   const composed = new Set(
     state.resources.filter((r) => !isExternal(r)).map((r) => getResourceRef(r).id),
   );
+  const removeResources = new Set([...composed].map(resourceName));
+  // Until Crossplane answers, even the set of declared resources can be incomplete.
+  if (pending) {
+    return retain(state, state.observedComposed.keys(), removeResources);
+  }
+  const declared = new Set(state.resources.map((r) => getResourceRef(r).id));
   const graph = new DependencyGraph();
-  for (const id of composed) graph.addResource({ id });
+  for (const id of declared) graph.addResource({ id });
   for (const pair of collectDependencyPairs(state.graph, state.composition.collector.edges)) {
-    if (composed.has(pair.byId) && composed.has(pair.ofId)) {
+    if (declared.has(pair.byId) && declared.has(pair.ofId)) {
       graph.addExplicitDependency({ id: pair.byId }, { id: pair.ofId });
     }
   }
@@ -29,15 +35,10 @@ export function deleteResources(state: PipelineState): PipelineState {
     );
   }
 
-  const removeResources = new Set([...composed].map(resourceName));
   const observedByRef = new Map<string, string>();
   const usages: Array<Record<string, unknown>> = [];
   for (const [id, doc] of state.observedComposed) {
-    if (
-      isSyntheticUsageDoc(doc) &&
-      doc.apiVersion === USAGE_API_VERSION &&
-      (doc.kind === 'Usage' || doc.kind === 'ClusterUsage')
-    ) {
+    if (isSyntheticUsageDoc(doc)) {
       usages.push(doc);
       removeResources.add(resourceName(id));
     } else if (!composed.has(id)) {
@@ -75,7 +76,7 @@ export function deleteResources(state: PipelineState): PipelineState {
       );
     }
     const meta = doc.metadata as Metadata | undefined;
-    const id = observedByRef.get(
+    let id = observedByRef.get(
       referenceKey(
         of.apiVersion,
         of.kind,
@@ -83,6 +84,9 @@ export function deleteResources(state: PipelineState): PipelineState {
         of.resourceRef.namespace ?? meta?.namespace,
       ),
     );
+    if (!id && of.resourceRef.namespace === undefined && meta?.namespace) {
+      id = observedByRef.get(referenceKey(of.apiVersion, of.kind, of.resourceRef.name, undefined));
+    }
     if (id) protectedIds.add(id);
   }
 
@@ -92,10 +96,25 @@ export function deleteResources(state: PipelineState): PipelineState {
     for (const dependency of graph.getDependencies(id)) protectedIds.add(dependency);
   }
 
+  return retain(state, protectedIds, removeResources);
+}
+
+function retain(
+  state: PipelineState,
+  ids: Iterable<string>,
+  removeResources: Set<string>,
+): PipelineState {
   const emitted: EmittedResource[] = [];
-  for (const id of protectedIds) {
+  for (const id of ids) {
     const observed = state.observedComposed.get(id);
-    if (!observed || (observed.metadata as Metadata | undefined)?.deletionTimestamp) continue;
+    if (!observed) continue;
+    if (
+      isSyntheticUsageDoc(observed) ||
+      (observed.metadata as Metadata | undefined)?.deletionTimestamp
+    ) {
+      removeResources.add(resourceName(id));
+      continue;
+    }
     const name = resourceName(id);
     emitted.push({
       name,

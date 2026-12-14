@@ -174,7 +174,7 @@ describe('XR deletion', () => {
     expect(result.deletion?.removeResources).toEqual(['network', 'database', 'app']);
   });
 
-  it('normalizes Default paths and construct dependencies while ignoring external and self edges', () => {
+  it('normalizes Default paths and construct dependencies with a missing external lookup', () => {
     class Wrapped extends Composition {
       constructor() {
         super();
@@ -189,17 +189,60 @@ describe('XR deletion', () => {
         first.node.addDependency(external);
       }
     }
-    const result = runComposition(
-      Wrapped,
-      input({
+    const result = runComposition(Wrapped, {
+      ...input({
         'Composition/group': observed('network'),
         'Composition/consumers/first': observed('app'),
       }),
-    );
+      observedRequired: { 'v1/Secret/credentials': [] },
+    });
     expect(result.resources.map((r) => r.nodePath)).toEqual(['group']);
     expect(result.deletion?.removeResources).toEqual(['consumers/first', 'consumers/second']);
-    expect(result.externalResources).toEqual([]);
+    expect(result.externalResources).toMatchObject([{ refKey: 'v1/Secret/credentials' }]);
     expect(result.diagnostics).toEqual([]);
+  });
+
+  it('traverses an external intermediate without treating it as a deletion target', () => {
+    class ThroughSecret extends Composition {
+      constructor() {
+        super();
+        const secret = Resource.fromExistingByName(this, 'v1', 'Secret', 'credentials');
+        secret.node.addDependency(component(this, 'database'));
+        component(this, 'app').node.addDependency(secret);
+      }
+    }
+    const request = input({
+      'Composition/database': observed('database'),
+      'Composition/app': observed('app'),
+    });
+    request.observedRequired['v1/Secret/credentials'] = [];
+    const result = runComposition(ThroughSecret, request);
+    expect(result.resources.map((r) => r.nodePath)).toEqual(['database']);
+    expect(result.deletion?.removeResources).toEqual(['app']);
+    delete request.observedComposed['Composition/app'];
+    expect(runComposition(ThroughSecret, request).resources).toEqual([]);
+  });
+
+  it('holds undeclared observations until label selectors resolve, without retaining Usages', () => {
+    class Conditional extends Composition {
+      constructor() {
+        super();
+        const source = Resource.fromExistingByLabels(this, 'v1', 'Secret', { env: 'dev' });
+        if (source.getObserved('data.enabled')) component(this, 'app');
+      }
+    }
+    const request = input({
+      'Composition/app': observed('app'),
+      'Composition/__usage/old': usage(),
+    });
+    const pending = runComposition(Conditional, request);
+    expect(pending.externalResources).toMatchObject([
+      { selector: 'labels', refKey: 'v1/Secret?env=dev' },
+    ]);
+    expect(pending.resources.map((r) => r.nodePath)).toEqual(['app']);
+    expect(pending.deletion?.removeResources).toEqual(['__usage/old']);
+    request.observedRequired['v1/Secret?env=dev'] = [{ data: { enabled: true } }];
+    expect(runComposition(Conditional, request).resources).toEqual([]);
   });
 
   it.each([
@@ -277,6 +320,24 @@ describe('XR deletion', () => {
     );
     expect(drained.resources.map((r) => r.nodePath)).toEqual(['network']);
     expect(drained.deletion?.removeResources).toEqual(['database', 'app']);
+  });
+
+  it('retains a cluster dependency protected by a namespaced Usage only for implicit namespaces', () => {
+    const documents = {
+      'Composition/database': observed('database'),
+      'Composition/__usage/protection': usage('team-a'),
+    };
+    expect(runComposition(Chain, input(documents)).resources.map((r) => r.nodePath)).toEqual([
+      'database',
+    ]);
+    documents['Composition/__usage/protection'].spec = {
+      of: {
+        apiVersion: 'test.io/v1',
+        kind: 'Component',
+        resourceRef: { name: 'database', namespace: 'team-b' },
+      },
+    };
+    expect(runComposition(Chain, input(documents)).resources).toEqual([]);
   });
 
   it('handles explicitly namespaced Usage references and external or already-gone targets', () => {

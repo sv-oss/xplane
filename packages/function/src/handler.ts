@@ -41,6 +41,7 @@ const ITERATION_KEY = 'xplane.function.iteration';
 const MAX_ITERATIONS = 5;
 
 interface ResourceStatus {
+  syntheticUsage?: boolean;
   apiVersion: string;
   kind: string;
   nodePath: string;
@@ -122,6 +123,13 @@ export class CompositionHandler implements FunctionHandler {
       return rsp;
     }
 
+    if (readMetadata(input.xr)?.deletionTimestamp && !result.deletion) {
+      fatal(
+        rsp,
+        'Composition returned no deletion plan for a deleting XR. Rebuild the composition bundle with a deletion-aware version of @xplane/core.',
+      );
+      return rsp;
+    }
     const blockedResources = result.deletion ? [] : (result.blockedResources ?? []);
 
     log?.info(
@@ -161,7 +169,13 @@ export class CompositionHandler implements FunctionHandler {
 
     // Build desired composed resources
     const desired: Record<string, SdkResource> = { ...(getDesiredComposedResources(req) ?? {}) };
-    for (const name of result.deletion?.removeResources ?? []) delete desired[name];
+    if (result.deletion) {
+      for (const name of result.deletion.removeResources) delete desired[name];
+      for (const [name, resource] of Object.entries(desired)) {
+        const doc = toObject(resource);
+        if (doc && isSyntheticUsageDoc(doc)) delete desired[name];
+      }
+    }
     for (const resource of result.resources) {
       const sdkRes = fromObject(resource.document);
       // Preserved resources are blocked but emitted as their observed state by the pipeline —
@@ -194,10 +208,21 @@ export class CompositionHandler implements FunctionHandler {
     }
     if (result.deletion) {
       // The SDK setter deep-merges resources, which would resurrect omitted keys.
-      rsp.desired = { composite: rsp.desired?.composite, resources: desired };
+      const composite = rsp.desired?.composite;
+      rsp.desired = {
+        composite: composite && { ...composite, resource: { ...composite.resource } },
+        resources: desired,
+      };
+      const {
+        conditions: _conditions,
+        crossplane: _crossplane,
+        ...application
+      } = readRecord(input.xr.status) ?? {};
+      const status = mergeStatus(application, readRecord(composite?.resource?.status) ?? {});
       if (result.emitXplaneStatus) {
-        applyXrStatus(rsp, { xplane: buildXplaneStatus(result, [], observedSdk, input.xr) });
+        status.xplane = buildXplaneStatus(result, [], observedSdk, input.xr);
       }
+      if (Object.keys(status).length) applyXrStatus(rsp, status);
       return rsp;
     }
     setDesiredComposedResources(rsp, desired);
@@ -295,12 +320,8 @@ function extractInput(req: RunFunctionRequest): CompositionInput {
   // Observed required (existing) resources — keep all items for label selectors
   const observedRequired: Record<string, Record<string, unknown>[]> = {};
   for (const [refKey, resolved] of Object.entries(getRequiredResources(req))) {
-    if (resolved?.items.length) {
-      const items = resolved.items
-        .map((item) => toObject(item) as Record<string, unknown> | null)
-        .filter((obj): obj is Record<string, unknown> => obj !== null);
-      if (items.length) observedRequired[refKey] = items;
-    }
+    // An empty list is a completed lookup, not an outstanding requirement.
+    observedRequired[refKey] = resolved.items.map(toObject).filter((doc) => doc !== undefined);
   }
 
   // Observed composed resources (keyed by full construct path)
@@ -314,6 +335,19 @@ function extractInput(req: RunFunctionRequest): CompositionInput {
   }
 
   return { xr, pipelineContext, observedComposed, observedRequired };
+}
+
+function mergeStatus(
+  observed: CompositionInput['xr'],
+  incoming: CompositionInput['xr'],
+): CompositionInput['xr'] {
+  const status = { ...observed, ...incoming };
+  for (const [key, value] of Object.entries(incoming)) {
+    const prior = readRecord(observed[key]);
+    const next = readRecord(value);
+    if (prior && next) status[key] = mergeStatus(prior, next);
+  }
+  return status;
 }
 
 function xrIdentity(xr: Record<string, unknown>): Record<string, string> {
@@ -377,7 +411,8 @@ function buildXplaneStatus(
     : result.resources;
   for (const r of resources) {
     if (r.preserved) continue;
-    if (!result.usageStatusVisible && isSyntheticUsageDoc(r.document)) continue;
+    const syntheticUsage = isSyntheticUsageDoc(r.document);
+    if (!result.usageStatusVisible && syntheticUsage) continue;
     const doc = r.document;
     const apiVersion = typeof doc.apiVersion === 'string' ? doc.apiVersion : '';
     const kind = typeof doc.kind === 'string' ? doc.kind : '';
@@ -390,6 +425,7 @@ function buildXplaneStatus(
       apiVersion,
       kind,
       nodePath: r.nodePath,
+      ...(result.deletion && syntheticUsage ? { syntheticUsage: true } : {}),
       ...(k8sName ? { name: k8sName } : {}),
       ...(namespace ? { namespace } : {}),
       ready: r.ready === true,
@@ -430,13 +466,7 @@ function buildXplaneStatus(
   const deleted = new Map<string, ResourceStatus>();
   for (const r of [...previousDeleted, ...previousObserved, ...previousDeleting]) {
     if (observedPaths.has(r.nodePath)) continue;
-    if (
-      !result.usageStatusVisible &&
-      r.nodePath.startsWith('__usage/') &&
-      r.apiVersion.startsWith('protection.crossplane.io/') &&
-      ['Usage', 'ClusterUsage'].includes(r.kind)
-    )
-      continue;
+    if (!result.usageStatusVisible && r.syntheticUsage) continue;
     deleted.set(r.nodePath, r);
   }
   return {
@@ -463,6 +493,7 @@ function readStatusResources(value: unknown): ResourceStatus[] {
       apiVersion: r.apiVersion,
       kind: r.kind,
       nodePath,
+      ...(r.syntheticUsage === true ? { syntheticUsage: true } : {}),
       ...(name ? { name } : {}),
       ...(namespace ? { namespace } : {}),
     };

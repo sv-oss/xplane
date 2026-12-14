@@ -180,7 +180,9 @@ For an observed XR with `metadata.deletionTimestamp`, the pipeline instead runs
 It normalizes explicit adjacency and implicit collector edges without changing
 the creation graph, detects cycles, and retains observed dependencies until their
 dependents disappear. Reachability includes declared but absent intermediate
-nodes. Retained resources use sanitized observed documents; terminating and
+nodes and external lookups. An absent requirement key defers scheduling until
+the next invocation; an empty list represents a completed lookup with no matches.
+Retained resources use sanitized observed documents; terminating and
 never-created resources remain omitted.
 
 The plain-data `CompositionResult.deletion.removeResources` field carries
@@ -188,7 +190,9 @@ authoritative logical-key removals to the function handler. The handler replaces
 the response's desired resource map during teardown rather than using the SDK's
 deep-merging setter, which would reintroduce removed keys. Creation-only
 preservation, constructor-derived status updates, readiness, and iteration
-diagnostics are skipped. Opt-in `status.xplane.emittedResources` reporting
+diagnostics are skipped. The handler rejects legacy live results on deletion,
+removes incoming synthetic Usages, and preserves application status with incoming
+pipeline fields taking precedence. Opt-in `status.xplane.emittedResources` reporting
 continues from all still-observed resources, including terminating ones, with
 `ready: false`; entries disappear as their resources do.
 `deletingResources` identifies the observed subset requested for deletion or

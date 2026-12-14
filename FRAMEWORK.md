@@ -427,7 +427,10 @@ omits `app` from desired state first, retains `database` until `app` disappears
 from observed state, then deletes `database` before `network`. A resource with a
 deletion timestamp still counts as present. Independent branches advance
 concurrently, and resources that were never created are not created during
-teardown. Readiness and missing external lookup results do not gate deletion.
+teardown. Crossplane first fetches resolvable external lookups so the constructor
+can use their data to rebuild the graph. While a lookup is outstanding, xplane
+retains observed application resources that are not already terminating.
+Readiness and confirmed empty lookup results do not gate deletion.
 Crossplane performs the actual deletes and removes the XR's finalizer only when
 the whole pipeline desires nothing and its controlled resources are gone.
 
@@ -437,7 +440,8 @@ including retained and terminating resources, and removes entries as resources
 disappear. Entries have `ready: false`, `blockedResources` is empty, and synthetic
 Usage visibility still follows `usageOptions.includeInXplaneStatus`. This status
 reporting does not re-add resources to desired state or publish constructor-derived
-XR status patches.
+XR status patches. Existing application status is retained, with incoming pipeline
+status taking precedence over observed values.
 
 During teardown, `status.xplane.deletingResources` contains identities
 (`apiVersion`, `kind`, `nodePath`, and optional `name`/`namespace`) of observed
@@ -449,7 +453,10 @@ observed XR status on each invocation, not function context. Never-created live
 desired resources are not treated as deleted. History begins with the first
 persisted teardown status; resources already gone before then cannot be recovered.
 Declare both new arrays in a restrictive XRD status schema, or preserve unknown
-fields under `status.xplane`, so Kubernetes does not prune this history.
+fields under `status.xplane`, so Kubernetes does not prune this history. If
+synthetic Usages are visible, allow the optional `syntheticUsage: true` marker
+on entries in all three resource lists. A construct path alone does not identify
+a framework-generated Usage.
 
 **Initial limitation: keep the resource graph stable throughout teardown.**
 xplane reconstructs the graph by running the composition constructor on every
@@ -464,12 +471,15 @@ relationships not captured by tracked assignments.
 
 Operational considerations:
 
+- Rebuild full composition bundles with a deletion-aware `@xplane/core`. Upgrading
+  the function alone does not replace bundled code. The runtime rejects a live
+  result for a deleting XR rather than risking resource recreation.
 - xplane must know the graph of resources it orders. In multi-function pipelines,
   place it after resource producers for keys it controls; later functions must
   not re-add withheld resources. Dependencies among another function's resources
   are not inferred. Unrecognized observed application resources stop teardown.
 - External resources loaded with `fromExistingByName` or `fromExistingByLabels`
-  are not deletion targets.
+  are not deletion targets, but dependency paths through them still count.
 - Existing framework-synthesized Usages are omitted during teardown, and new
   ones are not synthesized. xplane allows their dependents to delete while
   retaining protected dependencies until the Usage resources disappear.

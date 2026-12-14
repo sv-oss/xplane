@@ -1,6 +1,7 @@
+import type { ExternalResourceRequest } from '../contract.js';
 import type { Composition } from '../core/composition.js';
 import type { Resource } from '../core/resource.js';
-import { getResourceRef } from '../core/resource.js';
+import { getExternalRef, getResourceRef, hasUnresolvedLabels } from '../core/resource.js';
 import { deleteResources } from './delete.js';
 import { diagnose } from './diagnose.js';
 import { emit } from './emit.js';
@@ -31,6 +32,8 @@ export interface PipelineInput {
   observedComposed: ReadonlyMap<string, Record<string, unknown>>;
   /** Observed existing/required resources (keyed by refKey). */
   observedRequired: ReadonlyMap<string, Record<string, unknown>[]>;
+  /** Simulators supply a complete snapshot; omitted lookups are confirmed misses. */
+  externalLookupsComplete?: boolean;
 }
 
 /**
@@ -38,8 +41,11 @@ export interface PipelineInput {
  *
  * Phases: hydrate → resolve → sequence → diagnose → emit
  */
-export function runPipeline(input: PipelineInput): PipelineState {
+export function runPipeline(
+  input: PipelineInput,
+): PipelineState & { externalResources: ExternalResourceRequest[] } {
   const resources = collectResources(input.composition);
+  const externalResources = collectExternalRequests(resources);
   linkConstructDependencies(input.composition);
 
   const initialState: PipelineState = {
@@ -55,7 +61,10 @@ export function runPipeline(input: PipelineInput): PipelineState {
   };
 
   if (input.composition.xr.metadata?.deletionTimestamp) {
-    return deleteResources(initialState);
+    const pending =
+      !input.externalLookupsComplete &&
+      externalResources.some((request) => !input.observedRequired.has(request.refKey));
+    return { ...deleteResources(initialState, pending), externalResources };
   }
 
   // Run phases sequentially — each transforms the state
@@ -66,7 +75,28 @@ export function runPipeline(input: PipelineInput): PipelineState {
   state = diagnose(state);
   state = emit(state);
 
-  return state;
+  return { ...state, externalResources };
+}
+
+function collectExternalRequests(resources: Resource[]): ExternalResourceRequest[] {
+  const requests: ExternalResourceRequest[] = [];
+  for (const resource of resources) {
+    const ref = getExternalRef(resource);
+    if (!ref) continue;
+    const base = {
+      refKey: ref.refKey,
+      apiVersion: ref.apiVersion,
+      kind: ref.kind,
+      ...(ref.namespace ? { namespace: ref.namespace } : {}),
+    };
+    if (ref.selector === 'labels') {
+      if (!ref.matchLabels || hasUnresolvedLabels(ref.matchLabels)) continue;
+      requests.push({ ...base, selector: 'labels', matchLabels: ref.matchLabels });
+    } else if (typeof ref.name === 'string' && !ref.name.startsWith('__pending__')) {
+      requests.push({ ...base, selector: 'name', name: ref.name });
+    }
+  }
+  return requests;
 }
 
 /**

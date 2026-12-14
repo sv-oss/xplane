@@ -236,6 +236,149 @@ describe('CompositionHandler', () => {
     );
   });
 
+  it('rejects a legacy live bundle before it can recreate a resource', async () => {
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: () => ({
+          ...emptyResult,
+          resources: [{ nodePath: 'app', document: { kind: 'ConfigMap' }, ready: true }],
+        }),
+      }),
+    );
+    const rsp = await handler.RunFunction(
+      makeRequest({
+        observed: {
+          composite: fromObject({ metadata: { deletionTimestamp: 'now' } }),
+          resources: {},
+        },
+      }),
+    );
+    expect(getResultSeverity(rsp)).toBe(1);
+    expect(getResultMessage(rsp)).toMatch(/Rebuild.*@xplane\/core/);
+    expect(rsp.desired?.resources).toEqual({});
+  });
+
+  it('requests inputs before scheduling and distinguishes a confirmed miss from a pending lookup', async () => {
+    class Conditional extends Composition {
+      constructor() {
+        super();
+        const secret = Resource.fromExistingByName(this, 'v1', 'Secret', 'config');
+        const db = new Resource(this, 'db', { apiVersion: 'v1', kind: 'ConfigMap' });
+        const app = new Resource(this, 'app', { apiVersion: 'v1', kind: 'ConfigMap' });
+        if (secret.getObserved('data.protect')) app.node.addDependency(db);
+      }
+    }
+    const handler = new CompositionHandler(
+      makeLoader({ run: (input) => runComposition(Conditional, input) }),
+    );
+    const observed = {
+      composite: fromObject({ metadata: { deletionTimestamp: 'now' } }),
+      resources: { app: fromObject({ kind: 'ConfigMap' }), db: fromObject({ kind: 'ConfigMap' }) },
+    };
+    const key = 'v1/Secret/config';
+    const first = await handler.RunFunction(makeRequest({ observed }));
+    expect(first.requirements?.resources[key]).toBeDefined();
+    expect(Object.keys(first.desired?.resources ?? {}).sort()).toEqual(['app', 'db']);
+    const found = await handler.RunFunction(
+      makeRequest({
+        observed,
+        requiredResources: { [key]: { items: [fromObject({ data: { protect: 'yes' } })] } },
+      }),
+    );
+    expect(Object.keys(found.desired?.resources ?? {})).toEqual(['db']);
+    const missing = await handler.RunFunction(
+      makeRequest({ observed, requiredResources: { [key]: { items: [] } } }),
+    );
+    expect(missing.desired?.resources).toEqual({});
+    expect(missing.results).toEqual([]);
+  });
+
+  it.each([
+    true,
+    false,
+  ])('retains application and pipeline status without constructor patches (reporting=%s)', async (emitXplaneStatus) => {
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: () => ({
+          ...emptyResult,
+          emitXplaneStatus,
+          deletion: { removeResources: [] },
+          xrStatus: { unwanted: true },
+        }),
+      }),
+    );
+    const composite = fromObject({
+      status: { app: { state: 'updated', list: [2] }, pipeline: true },
+    });
+    const rsp = await handler.RunFunction(
+      makeRequest({
+        observed: {
+          composite: fromObject({
+            status: {
+              conditions: [],
+              crossplane: {},
+              endpoint: 'original',
+              app: { state: 'old', list: [1, 2], keep: true },
+            },
+          }),
+          resources: {},
+        },
+        desired: { composite, resources: {} },
+      }),
+    );
+    expect(rsp.desired?.composite?.resource?.status).toEqual({
+      endpoint: 'original',
+      app: { state: 'updated', list: [2], keep: true },
+      pipeline: true,
+      ...(emitXplaneStatus
+        ? {
+            xplane: {
+              emittedResources: [],
+              blockedResources: [],
+              deletingResources: [],
+              deletedResources: [],
+            },
+          }
+        : {}),
+    });
+    expect(composite.resource?.status).toEqual({
+      app: { state: 'updated', list: [2] },
+      pipeline: true,
+    });
+  });
+
+  it('drains incoming synthetic Usages but keeps authored Usages and their history under __usage', async () => {
+    const handler = new CompositionHandler(
+      makeLoader({
+        run: () => ({
+          ...emptyResult,
+          emitXplaneStatus: true,
+          usageStatusVisible: false,
+          deletion: { removeResources: [] },
+        }),
+      }),
+    );
+    const identity = { apiVersion: 'protection.crossplane.io/v1beta1', kind: 'Usage' };
+    const authored = fromObject(identity);
+    const synthetic = fromObject({
+      ...identity,
+      metadata: { annotations: { 'xplane.crossplane.io/synthetic': 'usage' } },
+    });
+    const first = await handler.RunFunction(
+      makeRequest({
+        observed: { composite: undefined, resources: { '__usage/authored': authored } },
+        desired: { composite: undefined, resources: { generated: synthetic, authored } },
+      }),
+    );
+    expect(first.desired?.resources).toEqual({ authored });
+    const next = await handler.RunFunction(
+      makeRequest({ observed: { composite: first.desired?.composite, resources: {} } }),
+    );
+    expect(next.desired?.composite?.resource?.status).toMatchObject({
+      xplane: { deletedResources: [{ ...identity, nodePath: '__usage/authored' }] },
+    });
+  });
+
   it('does not resurrect deletion candidates through blocked-resource preservation or iteration errors', async () => {
     const handler = new CompositionHandler(
       makeLoader({
@@ -315,6 +458,7 @@ describe('CompositionHandler', () => {
                 apiVersion: 'protection.crossplane.io/v1beta1',
                 kind: 'ClusterUsage',
                 nodePath: '__usage/app-database',
+                syntheticUsage: true,
                 name: 'app-uses-database',
                 ready: false,
               },
@@ -327,6 +471,7 @@ describe('CompositionHandler', () => {
                 apiVersion: 'protection.crossplane.io/v1beta1',
                 kind: 'ClusterUsage',
                 nodePath: '__usage/app-database',
+                syntheticUsage: true,
                 name: 'app-uses-database',
               },
             ]
@@ -380,6 +525,7 @@ describe('CompositionHandler', () => {
     const resource = (nodePath: string) => ({
       apiVersion: nodePath === '__usage/old' ? 'protection.crossplane.io/v1beta1' : 'v1',
       kind: nodePath === '__usage/old' ? 'ClusterUsage' : 'ConfigMap',
+      ...(nodePath === '__usage/old' ? { syntheticUsage: true } : {}),
       nodePath,
     });
     const handler = new CompositionHandler(
