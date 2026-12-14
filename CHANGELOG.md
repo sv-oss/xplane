@@ -1,3 +1,13 @@
+## 1.16.1 (2026-12-14)
+
+### 🩹 Fixes
+
+- deduplicate XR blockers in status and watch output ([#52](https://github.com/sv-oss/xplane/pull/52))
+
+### ❤️ Thank You
+
+- Matteo Sessa
+
 ## 1.16.0 (2026-12-14)
 
 ### 🚀 Features
