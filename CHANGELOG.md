@@ -1,3 +1,19 @@
+## 1.16.0 (2026-12-14)
+
+### 🚀 Features
+
+- **core:** add automatic reverse-order XR deletion ([#45](https://github.com/sv-oss/xplane/pull/45))
+- **utils:** visualize XR deletion progress and history ([#46](https://github.com/sv-oss/xplane/pull/46))
+
+### 🏡 Chore
+
+- **deps:** update github actions ([#51](https://github.com/sv-oss/xplane/pull/51))
+- **renovate:** remove hourly limit on manual runs ([b9371cd](https://github.com/sv-oss/xplane/commit/b9371cd))
+
+### ❤️ Thank You
+
+- Matteo Sessa @msessa
+
 ## 1.15.1 (2026-12-12)
 
 ### 🩹 Fixes
