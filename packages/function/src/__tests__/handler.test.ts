@@ -88,10 +88,7 @@ describe('CompositionHandler', () => {
     usageStatusVisible: true,
   };
 
-  it.each([
-    false,
-    true,
-  ])('runs reverse-order teardown through successive SDK observations (emitXplaneStatus=%s)', async (emitXplaneStatus) => {
+  it.each([false, true])('orders SDK teardown (status=%s)', async (emitXplaneStatus) => {
     class Ordered extends Composition {
       constructor() {
         super();
@@ -293,10 +290,7 @@ describe('CompositionHandler', () => {
     expect(missing.results).toEqual([]);
   });
 
-  it.each([
-    true,
-    false,
-  ])('retains application and pipeline status without constructor patches (reporting=%s)', async (emitXplaneStatus) => {
+  it.each([true, false])('preserves teardown status (reporting=%s)', async (emitXplaneStatus) => {
     const handler = new CompositionHandler(
       makeLoader({
         run: () => ({
@@ -416,10 +410,7 @@ describe('CompositionHandler', () => {
     expect(rsp.results).toEqual([]);
   });
 
-  it.each([
-    false,
-    true,
-  ])('respects Usage status visibility during teardown and skips empty observations (visible=%s)', async (usageStatusVisible) => {
+  it.each([false, true])('filters observed Usages (visible=%s)', async (usageStatusVisible) => {
     const handler = new CompositionHandler(
       makeLoader({
         run: () => ({
@@ -518,10 +509,7 @@ describe('CompositionHandler', () => {
     });
   });
 
-  it.each([
-    false,
-    true,
-  ])('retains deletion history across retries and respects synthetic Usage visibility (visible=%s)', async (usageStatusVisible) => {
+  it.each([false, true])('filters Usage history (visible=%s)', async (usageStatusVisible) => {
     const resource = (nodePath: string) => ({
       apiVersion: nodePath === '__usage/old' ? 'protection.crossplane.io/v1beta1' : 'v1',
       kind: nodePath === '__usage/old' ? 'ClusterUsage' : 'ConfigMap',
@@ -585,7 +573,7 @@ describe('CompositionHandler', () => {
     [{ apiVersion: 42, kind: 'A', nodePath: 'a' }],
     [{ apiVersion: 'v1', kind: 42, nodePath: 'a' }],
     [{ apiVersion: 'v1', kind: 'A' }],
-  ])('surfaces malformed deletion history instead of silently discarding it: %j', async (deletingResources) => {
+  ])('rejects malformed deletion history: %j', async (deletingResources) => {
     const handler = new CompositionHandler(
       makeLoader({
         run: () => ({ ...emptyResult, emitXplaneStatus: true, deletion: { removeResources: [] } }),

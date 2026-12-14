@@ -245,10 +245,7 @@ describe('XR deletion', () => {
     expect(runComposition(Conditional, request).resources).toEqual([]);
   });
 
-  it.each([
-    'implicit',
-    'explicit',
-  ] as const)('fails explicitly for a cycle containing %s edges', (kind) => {
+  it.each(['implicit', 'explicit'] as const)('rejects %s cycles', (kind) => {
     class Cyclic extends Composition {
       constructor() {
         super();
@@ -279,10 +276,7 @@ describe('XR deletion', () => {
     );
   });
 
-  it.each([
-    undefined,
-    'team-a',
-  ])('drains synthetic Usages without waiting on them before deleting by (%s)', (namespace) => {
+  it.each([undefined, 'team-a'])('drains Usages alongside dependents (%s)', (namespace) => {
     const protection = usage(namespace);
     const documents = {
       'Composition/network': observed('network', { namespace }),
@@ -366,12 +360,13 @@ describe('XR deletion', () => {
     expect(result.resources.map((r) => r.nodePath).sort()).toEqual(['database', 'network']);
   });
 
-  it.each([
+  const invalidUsageSpecs = [
     undefined,
     {},
     { of: {} },
     { of: { apiVersion: 'v1', kind: 'Secret' } },
-  ])('rejects malformed synthetic protection references (%j)', (spec) => {
+  ];
+  it.each(invalidUsageSpecs)('rejects malformed synthetic protection references (%j)', (spec) => {
     expect(() =>
       runComposition(
         Chain,
