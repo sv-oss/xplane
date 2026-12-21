@@ -29,7 +29,7 @@
     "clean": "rm -rf dist bundle .turbo"
   },
   "dependencies": {
-    "@crossplane-org/function-sdk-typescript": "0.9.0",
+    "@crossplane-org/function-sdk-typescript": "0.10.0",
     "@xplane/core": "workspace:*",
     "isomorphic-git": "^1.45.7",
     "tar": "^8.1.7"
