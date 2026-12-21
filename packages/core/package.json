@@ -33,7 +33,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "constructs": "^10.8.1",
     "tsdown": "^0.23.10",
-    "typescript": "6.0.3",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   },
   "peerDependencies": {
