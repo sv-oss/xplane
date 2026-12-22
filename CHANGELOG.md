@@ -1,3 +1,13 @@
+## 1.16.2 (2026-12-22)
+
+### 🩹 Fixes
+
+- prevent OCI cache corruption during concurrent loads ([#57](https://github.com/sv-oss/xplane/pull/57))
+
+### ❤️ Thank You
+
+- Matteo Sessa
+
 ## 1.16.1 (2026-12-14)
 
 ### 🩹 Fixes
