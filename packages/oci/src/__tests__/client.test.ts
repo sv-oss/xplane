@@ -542,6 +542,17 @@ describe('OciRegistryClient blob downloads', () => {
     expect(h.calls[0]!.url).toBe(BLOB_URL(DIGEST));
   });
 
+  it('isolates concurrent downloads and preserves the published file on mismatch', async () => {
+    const h = harness(() => new Response('complete'));
+    const c = new OciRegistryClient({ registry: REG, repository: REPO, fetch: h.fetch });
+    const opts = { digest: DIGEST, targetPath: path.join(tmpDir, 'out.bin'), expectedSize: 8 };
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () => c.downloadBlob(opts)));
+    expect(results.every((result) => result.status === 'fulfilled')).toBe(true);
+    await expect(c.downloadBlob({ ...opts, expectedSize: 9 })).rejects.toThrow(/size mismatch/);
+    expect(fs.readFileSync(opts.targetPath, 'utf8')).toBe('complete');
+    expect(fs.readdirSync(tmpDir)).toEqual(['out.bin']);
+  });
+
   it('verifies expectedSize and removes file on mismatch', async () => {
     const payload = Buffer.from('xxx');
     const h = harness(() => new Response(payload, { status: 200 }));

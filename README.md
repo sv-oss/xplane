@@ -293,7 +293,7 @@ spec:
 
 - Tag references re-resolve the manifest on every load so a moving tag picks up updates; digest references skip the round-trip on cache hit.
 - `tagPullPolicy: IfNotPresent` (Kubernetes `imagePullPolicy` semantics) skips the manifest fetch entirely when a previous load already resolved the same tag and its extracted layer is still on disk. Use this for immutable tags (e.g. commit-SHA tags) where the small staleness window is acceptable in exchange for zero registry traffic on subsequent loads.
-- On-disk cache under `/tmp/xplane-oci-cache/<layer-digest>/` — the tarball is fetched and extracted only on a cache miss. Tag→digest pointers are stored under `/tmp/xplane-oci-cache/tags/`.
+- On-disk cache under `/tmp/xplane-oci-cache/v2/<layer-digest>/`, with tag→digest pointers under `/tmp/xplane-oci-cache/v2/tags/`. Concurrent requests in one process share a single download and extraction per layer. Only fully extracted directories are published, by atomic rename. The first load after upgrading ignores the old unversioned cache and requires registry access.
 - Rejects manifests with zero or more than one layer, and any layer that is not `application/vnd.oci.image.layer.v1.tar+gzip` (or uncompressed `.tar`).
 - Tar extraction is strict (no absolute paths or `..` traversal).
 

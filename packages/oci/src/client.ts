@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createWriteStream, renameSync, rmSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -121,24 +122,19 @@ export class OciRegistryClient {
     if (!res.body) {
       throw new Error(`Empty response body for blob ${opts.digest}`);
     }
-    const tmp = `${opts.targetPath}.tmp-${process.pid}`;
+    const tmp = `${opts.targetPath}.tmp-${randomUUID()}`;
     const out = createWriteStream(tmp);
     try {
       await pipeline(Readable.fromWeb(res.body as never), out);
+      if (opts.expectedSize !== undefined && out.bytesWritten !== opts.expectedSize) {
+        throw new Error(
+          `Downloaded blob size mismatch for ${opts.digest}: expected ${opts.expectedSize}, got ${out.bytesWritten}`,
+        );
+      }
       renameSync(tmp, opts.targetPath);
     } catch (err) {
       rmSync(tmp, { force: true });
       throw err;
-    }
-    if (opts.expectedSize !== undefined) {
-      const { statSync } = await import('node:fs');
-      const actual = statSync(opts.targetPath).size;
-      if (actual !== opts.expectedSize) {
-        rmSync(opts.targetPath, { force: true });
-        throw new Error(
-          `Downloaded blob size mismatch for ${opts.digest}: expected ${opts.expectedSize}, got ${actual}`,
-        );
-      }
     }
   }
 

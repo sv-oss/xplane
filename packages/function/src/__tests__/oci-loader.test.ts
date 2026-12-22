@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { Script } from 'node:vm';
 import * as zlib from 'node:zlib';
 import type { Manifest, ManifestLayer } from '@xplane/oci';
 import { OciRegistryClient } from '@xplane/oci';
@@ -11,8 +12,6 @@ import { OciLoader } from '../loader/oci.js';
 vi.mock('@xplane/oci', () => ({
   OciRegistryClient: vi.fn(),
 }));
-
-const CACHE_ROOT = '/tmp/xplane-oci-cache';
 
 const COMPOSITION_CODE = `class C extends Composition { constructor() { super(); } }
 exports.run = (input) => runComposition(C, input);`;
@@ -78,12 +77,14 @@ function manifestOf(layers: ManifestLayer[]): Manifest {
 }
 
 describe('OciLoader', () => {
-  const loader = new OciLoader();
+  let loader: OciLoader;
+  let cacheRoot: string;
   let tmpDir: string;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oci-loader-test-'));
-    fs.rmSync(CACHE_ROOT, { recursive: true, force: true });
+    cacheRoot = path.join(tmpDir, 'cache');
+    loader = new OciLoader(cacheRoot);
     vi.clearAllMocks();
 
     constructorOpts = [];
@@ -113,7 +114,6 @@ describe('OciLoader', () => {
 
   afterEach(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
-    fs.rmSync(CACHE_ROOT, { recursive: true, force: true });
   });
 
   // ─── Input validation ────────────────────────────────────────────────────
@@ -426,6 +426,88 @@ describe('OciLoader', () => {
   // ─── Caching ─────────────────────────────────────────────────────────────
 
   describe('caching', () => {
+    it('shares one cold layer across loaders but evaluates each entry independently', async () => {
+      const run = `() => [${Array.from({ length: 30000 }, (_, i) => i).join(',')}]`;
+      const code = `exports.run = ${run};`;
+      const layer = tarballLayer(
+        makeTarball({ 'main.js': code, 'other.js': 'exports.run = () => 42;' }),
+      );
+      currentClient.getManifest.mockResolvedValue(manifestOf([layer]));
+      const spec = { registry: 'r', repository: 'r', tag: 'v1', entryPoint: 'main.js' };
+      const loads = Array.from({ length: 16 }, () => new OciLoader(cacheRoot).load({ spec }));
+      const [other, ...modules] = await Promise.all([
+        loader.load({ spec: { ...spec, entryPoint: 'other.js' } }),
+        ...loads,
+      ]);
+      expect(currentClient.downloadBlob).toHaveBeenCalledTimes(1);
+      expect(other.run.toString()).toBe('() => 42');
+      expect(modules.every((mod) => mod.run.toString() === run)).toBe(true);
+      expect(new Set(modules.map((mod) => mod.run)).size).toBe(loads.length);
+      const cached = fs.readFileSync(
+        path.join(cacheRoot, layer.digest.replace(':', '-'), 'main.js'),
+      );
+      expect(cached.equals(Buffer.from(code))).toBe(true);
+      expect(() => new Script(cached.toString())).not.toThrow();
+    });
+
+    it('discards a failed extraction after the entry was written and retries', async () => {
+      const bytes = makeTarball({ 'index.js': COMPOSITION_CODE, 'second.js': 'second' });
+      const layer = tarballLayer(bytes);
+      currentClient.getManifest.mockResolvedValue(manifestOf([layer]));
+      const broken = zlib.gunzipSync(bytes);
+      broken[1024] = 0; // Invalidate the second tar header checksum.
+      blobBytes.set(layer.digest, zlib.gzipSync(broken));
+      const spec = {
+        registry: 'r',
+        repository: 'r',
+        tag: 'v1',
+        tagPullPolicy: 'IfNotPresent',
+      } as const;
+      const results = await Promise.allSettled([loader.load({ spec }), loader.load({ spec })]);
+      expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected']);
+      expect(fs.readdirSync(cacheRoot)).toEqual([]);
+      blobBytes.set(layer.digest, bytes);
+      await loader.load({ spec });
+      expect(currentClient.downloadBlob).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the winning layer when another process publishes first', async () => {
+      const bytes = makeTarball({ 'index.js': COMPOSITION_CODE });
+      const layer = tarballLayer(bytes);
+      const name = layer.digest.replace(':', '-');
+      const winner = path.join(cacheRoot, name);
+      currentClient.getManifest.mockResolvedValue(manifestOf([layer]));
+      currentClient.downloadBlob.mockImplementationOnce(
+        async ({ targetPath }: { targetPath: string }) => {
+          expect(fs.existsSync(winner)).toBe(false);
+          fs.writeFileSync(targetPath, bytes);
+          fs.mkdirSync(winner);
+          fs.writeFileSync(path.join(winner, 'index.js'), COMPOSITION_CODE);
+          fs.writeFileSync(path.join(winner, 'marker'), '');
+        },
+      );
+      await loader.load({ spec: { registry: 'r', repository: 'r', digest: layer.digest } });
+      expect(fs.readdirSync(cacheRoot)).toEqual([name]);
+      expect(fs.existsSync(path.join(winner, 'marker'))).toBe(true);
+    });
+
+    it('cleans up a failed tag publication without removing the layer', async () => {
+      const layer = tarballLayer(makeTarball({ 'index.js': COMPOSITION_CODE }));
+      currentClient.getManifest.mockResolvedValue(manifestOf([layer]));
+      const spec = { registry: 'r', repository: 'r', tag: 'v1' };
+      await loader.load({ spec });
+      const tags = path.join(cacheRoot, 'tags');
+      const [name] = fs.readdirSync(tags);
+      const pointer = path.join(tags, name!);
+      fs.unlinkSync(pointer);
+      fs.mkdirSync(pointer);
+      await expect(loader.load({ spec })).rejects.toThrow(/EISDIR/);
+      expect(fs.readdirSync(tags)).toEqual([name]);
+      fs.rmdirSync(pointer);
+      await loader.load({ spec });
+      expect(currentClient.downloadBlob).toHaveBeenCalledTimes(1);
+    });
+
     it('reuses cached layer on second load (no downloadBlob call)', async () => {
       const tgz = makeTarball({ 'index.js': COMPOSITION_CODE });
       currentClient.getManifest.mockResolvedValue(manifestOf([tarballLayer(tgz)]));
@@ -501,9 +583,9 @@ describe('OciLoader', () => {
       });
 
       // Wipe the extracted layer but keep the tag pointer.
-      for (const entry of fs.readdirSync(CACHE_ROOT)) {
+      for (const entry of fs.readdirSync(cacheRoot)) {
         if (entry === 'tags') continue;
-        fs.rmSync(path.join(CACHE_ROOT, entry), { recursive: true, force: true });
+        fs.rmSync(path.join(cacheRoot, entry), { recursive: true, force: true });
       }
 
       await loader.load({
