@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Logger } from '@crossplane-org/function-sdk-typescript';
 import type { CompositionModule } from '@xplane/core';
-import { type OciAuth, OciRegistryClient } from '@xplane/oci';
+import { type ManifestLayer, type OciAuth, OciRegistryClient } from '@xplane/oci';
 import * as tar from 'tar';
 import { evaluateCompositionModule } from './sandbox.js';
 import type {
@@ -14,8 +14,9 @@ import type {
   OciTagPullPolicy,
 } from './types.js';
 
-const CACHE_ROOT = '/tmp/xplane-oci-cache';
-const TAG_CACHE_DIR = path.join(CACHE_ROOT, 'tags');
+// Older versions extracted directly into the cache, so their entries cannot be trusted.
+const CACHE_ROOT = '/tmp/xplane-oci-cache/v2';
+const pendingLayers = new Map<string, Promise<void>>();
 const TARBALL_MEDIA_TYPES = new Set([
   'application/vnd.oci.image.layer.v1.tar+gzip',
   'application/vnd.oci.image.layer.v1.tar',
@@ -28,13 +29,12 @@ const TARBALL_MEDIA_TYPES = new Set([
  * layer containing the composition directory. The entry file inside the
  * tarball defaults to `index.js` and can be overridden via `spec.entryPoint`.
  *
- * Caches extracted layers on disk under `/tmp/xplane-oci-cache/` keyed by
- * layer digest. Tag references are re-resolved on every load via
- * `getManifest()` so updates to a moving tag are picked up; digest references
- * skip that round-trip.
+ * Caches complete layers by digest. Only IfNotPresent tag hits skip getManifest().
  */
 export class OciLoader implements CompositionLoader {
   readonly name = 'oci';
+
+  constructor(private readonly cacheRoot = CACHE_ROOT) {}
 
   async load(input: OciInput, logger?: Logger): Promise<CompositionModule> {
     const config = this._parseInput(input);
@@ -49,7 +49,7 @@ export class OciLoader implements CompositionLoader {
     log?.debug({ authType: config.auth?.type ?? 'anonymous' }, 'Building auth');
     const auth = this._buildAuth(config);
 
-    fs.mkdirSync(CACHE_ROOT, { recursive: true });
+    fs.mkdirSync(this.cacheRoot, { recursive: true });
 
     // IfNotPresent shortcut: if we have a tag→digest pointer and the cached
     // layer is still on disk, skip the manifest round-trip entirely.
@@ -57,7 +57,7 @@ export class OciLoader implements CompositionLoader {
     if (tagPointerPath && config.tagPullPolicy === 'IfNotPresent') {
       const cached = this._readTagPointer(tagPointerPath);
       if (cached) {
-        const cacheBase = path.join(CACHE_ROOT, this._digestToFilename(cached));
+        const cacheBase = path.join(this.cacheRoot, this._digestToFilename(cached));
         const target = path.join(cacheBase, config.entryPoint);
         if (fs.existsSync(target)) {
           log?.debug({ digest: cached, target }, 'Tag cache hit — skipping manifest fetch');
@@ -96,18 +96,15 @@ export class OciLoader implements CompositionLoader {
       'Layer resolved',
     );
 
-    const cacheBase = path.join(CACHE_ROOT, this._digestToFilename(layer.digest));
+    const cacheBase = path.join(this.cacheRoot, this._digestToFilename(layer.digest));
     const targetPath = await this._ensureLayerOnDisk(config, layer, cacheBase, client, log);
-
-    // Update the tag pointer after a successful resolve so future
-    // IfNotPresent loads can short-circuit.
-    if (tagPointerPath) {
-      this._writeTagPointer(tagPointerPath, layer.digest);
-    }
 
     log?.debug({ targetPath }, 'Evaluating composition');
     const code = fs.readFileSync(targetPath, 'utf-8');
     const mod = evaluateCompositionModule(code, targetPath);
+    if (tagPointerPath) {
+      this._writeTagPointer(tagPointerPath, layer.digest);
+    }
     log?.debug('Oci composition loaded');
     return mod;
   }
@@ -239,7 +236,7 @@ export class OciLoader implements CompositionLoader {
     const key = createHash('sha256')
       .update(`${config.registry}|${config.repository}|${config.tag}`)
       .digest('hex');
-    return path.join(TAG_CACHE_DIR, `${key}.digest`);
+    return path.join(this.cacheRoot, 'tags', `${key}.digest`);
   }
 
   private _readTagPointer(filePath: string): string | undefined {
@@ -250,14 +247,19 @@ export class OciLoader implements CompositionLoader {
 
   private _writeTagPointer(filePath: string, digest: string): void {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, digest);
-    fs.renameSync(tmp, filePath);
+    const tmp = `${filePath}.tmp-${randomUUID()}`;
+    try {
+      fs.writeFileSync(tmp, digest);
+      fs.renameSync(tmp, filePath);
+    } catch (err) {
+      fs.rmSync(tmp, { force: true });
+      throw err;
+    }
   }
 
   private async _ensureLayerOnDisk(
     config: OciLoaderConfig,
-    layer: { mediaType: string; size: number; digest: string },
+    layer: ManifestLayer,
     cacheBase: string,
     client: OciRegistryClient,
     log?: Logger,
@@ -270,32 +272,19 @@ export class OciLoader implements CompositionLoader {
     }
 
     const target = path.join(cacheBase, config.entryPoint);
-    if (fs.existsSync(target)) {
+    if (fs.existsSync(cacheBase)) {
       log?.debug({ cacheBase }, 'Cache hit — reusing extracted layer');
-      return target;
+    } else {
+      let pending = pendingLayers.get(cacheBase);
+      if (!pending) {
+        pending = this._publishLayer(layer, cacheBase, client, log).finally(() => {
+          pendingLayers.delete(cacheBase);
+        });
+        pendingLayers.set(cacheBase, pending);
+      }
+      await pending;
     }
 
-    log?.debug({ cacheBase, size: layer.size }, 'Cache miss — fetching layer');
-    const tmpTar = `${cacheBase}.tgz.dl`;
-    await client.downloadBlob({
-      digest: layer.digest,
-      targetPath: tmpTar,
-      expectedSize: layer.size,
-    });
-
-    fs.mkdirSync(cacheBase, { recursive: true });
-    try {
-      log?.debug('Extracting tarball');
-      await tar.extract({
-        file: tmpTar,
-        cwd: cacheBase,
-        // Refuse absolute paths and `..` segments — defense against tar-slip.
-        strict: true,
-        preservePaths: false,
-      });
-    } finally {
-      fs.rmSync(tmpTar, { force: true });
-    }
     if (!fs.existsSync(target)) {
       throw new Error(
         `OciLoader: entry file not found in tarball: ${config.entryPoint} ` +
@@ -303,5 +292,42 @@ export class OciLoader implements CompositionLoader {
       );
     }
     return target;
+  }
+
+  private async _publishLayer(
+    layer: ManifestLayer,
+    cacheBase: string,
+    client: OciRegistryClient,
+    log?: Logger,
+  ): Promise<void> {
+    log?.debug({ cacheBase, size: layer.size }, 'Cache miss — fetching layer');
+    const staging = fs.mkdtempSync(`${cacheBase}.tmp-`);
+    const tmpTar = path.join(staging, 'layer.tgz');
+    const extracted = path.join(staging, 'extracted');
+    try {
+      await client.downloadBlob({
+        digest: layer.digest,
+        targetPath: tmpTar,
+        expectedSize: layer.size,
+      });
+      fs.mkdirSync(extracted);
+      log?.debug('Extracting tarball');
+      await tar.extract({
+        file: tmpTar,
+        cwd: extracted,
+        // Refuse absolute paths and `..` segments — defense against tar-slip.
+        strict: true,
+        preservePaths: false,
+      });
+      try {
+        fs.renameSync(extracted, cacheBase);
+      } catch (err) {
+        // Another process may have published the same immutable layer first.
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== 'ENOTEMPTY' && code !== 'EEXIST') throw err;
+      }
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
   }
 }
