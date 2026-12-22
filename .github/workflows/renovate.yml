@@ -67,7 +67,7 @@ jobs:
           echo "config=$config" >> "$GITHUB_OUTPUT"
 
       - name: Self-hosted Renovate
-        uses: renovatebot/github-action@v48.0.2
+        uses: renovatebot/github-action@v48.0.4
         env:
           RENOVATE_REPOSITORIES: ${{ github.repository }}
           RENOVATE_CONFIG: ${{ steps.filters.outputs.config }}
